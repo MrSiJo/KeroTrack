@@ -63,6 +63,20 @@ def _entries() -> list[SettingDef]:
             "Thermal coefficient",
             0.0007,
         ),
+        SettingDef(
+            "tank.profile",
+            "json",
+            "tank",
+            "Depth to litres profile",
+            [],
+            description=(
+                "Calibration points as [depth_cm, litres] pairs, starting at "
+                "[0, 0], depth increasing. Litres between points are "
+                "interpolated. Empty uses a straight line from the tank height "
+                "and capacity. When set, its last litres is the brimful "
+                "capacity: keep Tank capacity equal to it."
+            ),
+        ),
     ]
 
     # boiler -------------------------------------------------------------
@@ -253,6 +267,19 @@ def _entries() -> list[SettingDef]:
             10.0,
         ),
         SettingDef(
+            "detection.confirmed_refill_min_l",
+            "float",
+            "detection",
+            "Confirmed refill minimum (L)",
+            300.0,
+            description=(
+                "A level rise too fast to pass the sanity bound is trusted as a "
+                "delivery when the next reading holds the new level and the "
+                "rise is at least this many litres."
+            ),
+            min_value=0.0,
+        ),
+        SettingDef(
             "detection.sanity_safety_multiplier",
             "float",
             "detection",
@@ -427,6 +454,14 @@ def _entries() -> list[SettingDef]:
             "30 10 * * *",
             "When suppliers that need an email address are quoted (once a day).",
         ),
+        SettingDef(
+            "schedule.watchdog_cron",
+            "cron",
+            "schedule",
+            "Sensor watchdog cron",
+            "*/10 * * * *",
+            "How often to check that tank readings are still arriving.",
+        ),
     ]
 
     # buying -------------------------------------------------------------
@@ -567,6 +602,18 @@ def _entries() -> list[SettingDef]:
             20.0,
             min_value=0.0,
             max_value=100.0,
+        ),
+        SettingDef(
+            "alerts.sensor_silence_minutes",
+            "int",
+            "alerts",
+            "No readings alert after (minutes)",
+            90,
+            description=(
+                "Send a notification when no tank reading has arrived for this "
+                "long, and another when readings resume. 0 turns it off."
+            ),
+            min_value=0,
         ),
     ]
 

@@ -136,6 +136,13 @@ class SettingsService:
             raise SettingError("unknown_setting", f"Unknown setting: {key}", field=key)
         definition = SETTINGS_CATALOGUE[key]
         coerced = _coerce_value(definition, value)
+        if key == "tank.profile":
+            from kerotrack.ingest.recalc import parse_profile
+
+            try:
+                parse_profile(coerced)
+            except ValueError as exc:
+                raise SettingError("invalid_value", str(exc), field=key) from exc
         # SSRF guard: operator-set URLs the backend later fetches must pass
         # scheme/allowlist/internal-host checks before they hit the table.
         # Runs in a worker thread because the guard may do a blocking

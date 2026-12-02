@@ -121,6 +121,10 @@ async def _run_job(args: argparse.Namespace) -> int:
                 "channels": res.channels,
                 "skipped_reason": res.skipped_reason,
             }
+        elif args.name == "watchdog":
+            from kerotrack.notifier.watchdog import run_watchdog
+
+            payload = await run_watchdog(sf=sf, settings_service=svc)
         else:
             print(f"unknown job: {args.name}", file=sys.stderr)
             return 2
@@ -390,6 +394,31 @@ async def _reset_noise_flags(args: argparse.Namespace) -> int:
     return await _with_session(_do)
 
 
+async def _rebuild_history(args: argparse.Namespace) -> int:
+    """Recompute every stored reading with the current ingest code."""
+    from kerotrack.analysis.history_rebuild import rebuild_history
+
+    async def _do(sf):
+        svc = SettingsService(sf)
+        report = await rebuild_history(sf, svc, apply=args.apply)
+        print(json.dumps(report, indent=2, default=str))
+        return 0
+
+    if args.src_db:
+        src_path = Path(args.src_db).resolve()
+        url = f"sqlite+aiosqlite:///{src_path.as_posix()}"
+        engine = init_engine(url)
+        await ensure_schema(engine)
+        sf = session_factory(engine)
+        async with sf() as session:
+            await seed_defaults(session)
+        try:
+            return await _do(sf)
+        finally:
+            await engine.dispose()
+    return await _with_session(_do)
+
+
 async def _prune_raw(args: argparse.Namespace) -> int:
     """Delete raw_captures rows older than --before. Default is dry-run;
     pass --apply to delete."""
@@ -481,7 +510,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sset.set_defaults(func=_set_setting)
 
     runj = sub.add_parser("run-job", help="Manually trigger a scheduled job")
-    runj.add_argument("name", choices=["analysis", "cost-analysis", "notifier"])
+    runj.add_argument(
+        "name", choices=["analysis", "cost-analysis", "notifier", "watchdog"]
+    )
     runj.add_argument("--test", action="store_true")
     runj.set_defaults(func=_run_job)
 
@@ -573,6 +604,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Persist changes. Without this, prints a dry-run report only.",
     )
     reset_noise.set_defaults(func=_reset_noise_flags)
+
+    rebuild_hist = sub.add_parser(
+        "rebuild-history",
+        help=(
+            "Recompute litres, usage, costs and refill/leak/noise flags for "
+            "every stored reading with the current ingest code (for example "
+            "after changing tank.profile). Read-only by default; pass "
+            "--apply to write, then run rebuild-costs --apply."
+        ),
+    )
+    rebuild_hist.add_argument(
+        "--src-db",
+        help="Run against an alternative DB path (snapshot copy).",
+    )
+    rebuild_hist.add_argument(
+        "--apply",
+        action="store_true",
+        help="Persist changes. Without this, prints a dry-run report only.",
+    )
+    rebuild_hist.set_defaults(func=_rebuild_history)
 
     rebuild = sub.add_parser(
         "rebuild-costs",

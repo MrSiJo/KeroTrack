@@ -10,6 +10,7 @@ from kerotrack.analysis.cost import run_cost_analysis as _run_cost_analysis
 from kerotrack.buying.service import run_buying
 from kerotrack.ingest.raw_capture import sweep_raw_captures
 from kerotrack.notifier.apprise_notifier import run as _run_notifier
+from kerotrack.notifier.watchdog import run_watchdog
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ JOB_NAMES = (
     "buying",
     "buying_daily_quotes",
     "buying_all",
+    "watchdog",
 )
 _BUYING_CADENCE = {"buying": "frequent", "buying_daily_quotes": "daily", "buying_all": None}
 
@@ -61,6 +63,8 @@ async def run_job(name: str, *, app_state) -> Any:
         return result
     if name == "notifier":
         return await _run_notifier(sf=sf, settings_service=svc)
+    if name == "watchdog":
+        return await run_watchdog(sf=sf, settings_service=svc)
     if name in _BUYING_CADENCE:
         # MQTT is optional for this job: run_buying skips the publish
         # when no publisher is available. The daily quotes run leaves the

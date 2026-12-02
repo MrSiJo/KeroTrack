@@ -35,6 +35,7 @@ from kerotrack.models import price_quote as _pq  # noqa: F401
 from kerotrack.models import buying_state as _bs  # noqa: F401
 from kerotrack.models import nest_heating_daily as _nhd  # noqa: F401
 from kerotrack.models import nest_heating_monthly as _nhm  # noqa: F401
+from kerotrack.models import watchdog_state as _wds  # noqa: F401
 
 
 _COLUMN_ADDITIONS: dict[str, dict[str, str]] = {

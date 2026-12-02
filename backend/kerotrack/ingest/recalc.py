@@ -72,9 +72,92 @@ class RecalcContext:
     warm_temperature_threshold_c: float = 16.0
     sanity_safety_multiplier: float = 2.0
     current_ppl: float | None = None
+    # Depth (cm) to litres calibration points, see `depth_to_litres`. Empty
+    # keeps the original straight line (height_cm -> capacity_l).
+    tank_profile: tuple[tuple[float, float], ...] = ()
+    # A rise that breaks the sanity bound is trusted as a real delivery
+    # when the next reading confirms the new level and the rise over the
+    # trusted baseline is at least this many litres.
+    confirmed_refill_min_l: float = 300.0
+
+    @property
+    def effective_capacity_l(self) -> float:
+        """Brimful litres: the profile's last point when one is set."""
+        if self.tank_profile:
+            return self.tank_profile[-1][1]
+        return self.tank_capacity_l
 
 
 # ----------------------------------------------------------------- helpers
+
+
+def parse_profile(value: Any) -> tuple[tuple[float, float], ...]:
+    """Validate a `tank.profile` setting value and return it as tuples.
+
+    Empty (None or []) means no profile. Otherwise a list of at least two
+    [depth_cm, litres] pairs: the first is [0, 0], depths strictly
+    increase and litres never decrease. Raises ValueError otherwise.
+    """
+    if value is None or value == []:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        raise ValueError("tank.profile needs at least two [depth_cm, litres] points")
+    points: list[tuple[float, float]] = []
+    for item in value:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError("each tank.profile point must be [depth_cm, litres]")
+        try:
+            depth, litres = float(item[0]), float(item[1])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("tank.profile points must be numbers") from exc
+        points.append((depth, litres))
+    if points[0] != (0.0, 0.0):
+        raise ValueError("tank.profile must start at [0, 0]")
+    for (d0, l0), (d1, l1) in zip(points, points[1:]):
+        if d1 <= d0:
+            raise ValueError("tank.profile depths must strictly increase")
+        if l1 < l0:
+            raise ValueError("tank.profile litres must never decrease")
+    return tuple(points)
+
+
+def depth_to_litres(
+    depth_cm: float,
+    *,
+    height_cm: float,
+    capacity_l: float,
+    profile: tuple[tuple[float, float], ...] = (),
+) -> float:
+    """Oil depth to litres, uncompensated.
+
+    With a profile: linear interpolation between its points, clamped to
+    [0, last litres]. Without one: the original straight line
+    (depth / height * capacity).
+    """
+    if not profile:
+        if height_cm <= 0:
+            return 0.0
+        return (depth_cm / height_cm) * capacity_l
+    if depth_cm <= profile[0][0]:
+        return profile[0][1]
+    for (d0, l0), (d1, l1) in zip(profile, profile[1:]):
+        if depth_cm <= d1:
+            return l0 + (depth_cm - d0) * (l1 - l0) / (d1 - d0)
+    return profile[-1][1]
+
+
+def max_litres_per_cm(
+    *,
+    height_cm: float,
+    capacity_l: float,
+    profile: tuple[tuple[float, float], ...] = (),
+) -> float:
+    """Steepest litres per cm of the depth to litres curve."""
+    if not profile:
+        return capacity_l / height_cm if height_cm > 0 else 0.0
+    return max(
+        (l1 - l0) / (d1 - d0) for (d0, l0), (d1, l1) in zip(profile, profile[1:])
+    )
 
 
 def calculate_hdd(temperature: float, base_temperature: float) -> float:
@@ -97,13 +180,17 @@ def calculate_compensated_volume(
     capacity_l: float,
     reference_temperature: float,
     thermal_expansion_coefficient: float,
+    profile: tuple[tuple[float, float], ...] = (),
 ) -> float:
     oil_height = height_cm - air_gap_cm
-    raw_volume = (oil_height / height_cm) * capacity_l
+    raw_volume = depth_to_litres(
+        oil_height, height_cm=height_cm, capacity_l=capacity_l, profile=profile
+    )
     compensated = raw_volume / (
         1 + thermal_expansion_coefficient * (temperature - reference_temperature)
     )
-    return max(0.0, min(compensated, capacity_l))
+    cap = profile[-1][1] if profile else capacity_l
+    return max(0.0, min(compensated, cap))
 
 
 def calculate_bars(percentage: float) -> int:
@@ -160,7 +247,11 @@ SANITY_BOUND_MIN_AIR_GAP_CM = 2.0
 
 
 def _raw_air_gap_litres(
-    *, air_gap_cm: float, height_cm: float, capacity_l: float
+    *,
+    air_gap_cm: float,
+    height_cm: float,
+    capacity_l: float,
+    profile: tuple[tuple[float, float], ...] = (),
 ) -> float:
     """Convert an air-gap reading to litres without thermal compensation.
 
@@ -171,7 +262,9 @@ def _raw_air_gap_litres(
     if height_cm <= 0:
         return 0.0
     oil_height = max(0.0, height_cm - air_gap_cm)
-    return (oil_height / height_cm) * capacity_l
+    return depth_to_litres(
+        oil_height, height_cm=height_cm, capacity_l=capacity_l, profile=profile
+    )
 
 
 def _physical_change_bound_l(
@@ -184,6 +277,7 @@ def _physical_change_bound_l(
     safety_multiplier: float,
     capacity_l: float,
     height_cm: float,
+    profile: tuple[tuple[float, float], ...] = (),
 ) -> float:
     """Maximum plausible raw |Δlitres| between two readings.
 
@@ -201,11 +295,13 @@ def _physical_change_bound_l(
     interval_days = max(interval_seconds, 0.0) / 86400.0
     budget = max_per_day * interval_days * safety_multiplier
     quantum_floor = (
-        (capacity_l / height_cm) * SANITY_BOUND_MIN_AIR_GAP_CM
-        if height_cm > 0
-        else 0.0
+        max_litres_per_cm(height_cm=height_cm, capacity_l=capacity_l, profile=profile)
+        * SANITY_BOUND_MIN_AIR_GAP_CM
     )
-    return max(budget, quantum_floor)
+    # A small tolerance so a jump of exactly SANITY_BOUND_MIN_AIR_GAP_CM is
+    # not suppressed by floating point rounding (2 cm through a profile can
+    # land a hair above 2 x the slope).
+    return max(budget, quantum_floor) + 0.01
 
 
 def detect_leak(
@@ -242,6 +338,14 @@ class PreviousReading:
     # `most_recent_date` while the sensor itself was broadcasting every
     # 30 min. Defaults to `date` for the cold-start / first-reading case.
     most_recent_date: datetime | None = None
+    # The newest row's air gap and whether it was noise suppressed. A
+    # suppressed rise that the next reading confirms is a real delivery.
+    most_recent_air_gap_cm: float | None = None
+    most_recent_suppressed: bool = False
+
+
+# A confirming reading must sit within this many cm of the suppressed one.
+REFILL_CONFIRM_TOLERANCE_CM = 2.0
 
 
 def process(
@@ -249,6 +353,7 @@ def process(
     ctx: RecalcContext,
     *,
     previous: PreviousReading | None = None,
+    log_status: bool = True,
 ) -> dict[str, Any]:
     """Transform a Watchman Sonic Advanced JSON payload into an `oiltank/level` dict.
 
@@ -269,7 +374,7 @@ def process(
             status_byte = int(reading["status"])
         except (TypeError, ValueError):
             status_byte = None
-        if status_byte is not None and status_byte != 152:
+        if log_status and status_byte is not None and status_byte != 152:
             logger.info(
                 "Sensor status: %s (%s)", decode_status(status_byte), status_byte
             )
@@ -281,7 +386,9 @@ def process(
         capacity_l=ctx.tank_capacity_l,
         reference_temperature=ctx.reference_temperature,
         thermal_expansion_coefficient=ctx.thermal_expansion_coefficient,
+        profile=ctx.tank_profile,
     )
+    capacity = ctx.effective_capacity_l
 
     if previous is not None:
         litres_used = max(0.0, previous.litres_remaining - current_litres)
@@ -294,7 +401,7 @@ def process(
         prev_air_gap = None
         prev_date = None
 
-    percentage = (current_litres / ctx.tank_capacity_l) * 100.0 if ctx.tank_capacity_l else 0.0
+    percentage = (current_litres / capacity) * 100.0 if capacity else 0.0
     bars_remaining = calculate_bars(percentage)
     ppl = ctx.current_ppl
 
@@ -302,7 +409,7 @@ def process(
         f"{(litres_used * ppl / 100):.2f}" if ppl else "0.00"
     )
     cost_to_fill = (
-        f"{((ctx.tank_capacity_l - current_litres) * ppl / 100):.2f}"
+        f"{((capacity - current_litres) * ppl / 100):.2f}"
         if ppl
         else "0.00"
     )
@@ -351,16 +458,19 @@ def process(
                 safety_multiplier=ctx.sanity_safety_multiplier,
                 capacity_l=ctx.tank_capacity_l,
                 height_cm=ctx.tank_height_cm,
+                profile=ctx.tank_profile,
             )
             curr_raw_l = _raw_air_gap_litres(
                 air_gap_cm=current_air_gap,
                 height_cm=ctx.tank_height_cm,
                 capacity_l=ctx.tank_capacity_l,
+                profile=ctx.tank_profile,
             )
             prev_raw_l = _raw_air_gap_litres(
                 air_gap_cm=prev_air_gap,
                 height_cm=ctx.tank_height_cm,
                 capacity_l=ctx.tank_capacity_l,
+                profile=ctx.tank_profile,
             )
             # Direction-aware gate. A level DROP (apparent leak/consumption)
             # can never legitimately beat the consumption budget at ANY gap
@@ -374,7 +484,24 @@ def process(
             # eat a real refill that landed while the sensor was offline.
             is_drop = curr_raw_l < prev_raw_l
             within_gap = 0 < watchdog_gap_s <= SANITY_BOUND_MAX_GAP_HOURS * 3600
-            if abs(curr_raw_l - prev_raw_l) > bound and (is_drop or within_gap):
+            # Confirmed delivery: a rise that broke the bound on the previous
+            # reading (still suppressed) and holds at the same level now is
+            # a real fill, not multipath. Ghost echo plateaus are far
+            # smaller than `confirmed_refill_min_l`, so they stay suppressed.
+            confirmed_refill = (
+                not is_drop
+                and previous is not None
+                and previous.most_recent_suppressed
+                and previous.most_recent_air_gap_cm is not None
+                and abs(current_air_gap - previous.most_recent_air_gap_cm)
+                <= REFILL_CONFIRM_TOLERANCE_CM
+                and curr_raw_l - prev_raw_l >= ctx.confirmed_refill_min_l
+            )
+            if (
+                abs(curr_raw_l - prev_raw_l) > bound
+                and (is_drop or within_gap)
+                and not confirmed_refill
+            ):
                 refill_flag = "n"
                 leak_flag = "n"
                 raw_flags = (
@@ -400,7 +527,7 @@ def process(
         "refill_detected": refill_flag,
         "leak_detected": leak_flag,
         "raw_flags": raw_flags,
-        "litres_to_order": round(ctx.tank_capacity_l - current_litres, 1),
+        "litres_to_order": round(capacity - current_litres, 1),
         "bars_remaining": bars_remaining,
     }
 
@@ -441,4 +568,6 @@ async def context_from_settings(
             await g("detection.sanity_safety_multiplier")
         ),
         current_ppl=current_ppl,
+        tank_profile=parse_profile(await g("tank.profile")),
+        confirmed_refill_min_l=float(await g("detection.confirmed_refill_min_l")),
     )

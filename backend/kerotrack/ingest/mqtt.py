@@ -29,7 +29,11 @@ from kerotrack.ingest.recalc import (
     context_from_settings,
     process,
 )
-from kerotrack.models.reading import Reading, trusted_readings_clause
+from kerotrack.models.reading import (
+    NOISE_SUPPRESSED_SENTINEL,
+    Reading,
+    trusted_readings_clause,
+)
 from kerotrack.publish.mqtt_publisher import MqttPublisher
 from kerotrack.pubsub.bus import PubSubBus
 
@@ -64,7 +68,9 @@ async def _load_previous(
             .limit(1)
         )
         watchdog_stmt = (
-            select(Reading.date).order_by(desc(Reading.date)).limit(1)
+            select(Reading.date, Reading.air_gap_cm, Reading.raw_flags)
+            .order_by(desc(Reading.date))
+            .limit(1)
         )
         if before_date is not None:
             trusted_stmt = (
@@ -74,7 +80,7 @@ async def _load_previous(
                 .limit(1)
             )
             watchdog_stmt = (
-                select(Reading.date)
+                select(Reading.date, Reading.air_gap_cm, Reading.raw_flags)
                 .where(Reading.date < before_date)
                 .order_by(desc(Reading.date))
                 .limit(1)
@@ -88,7 +94,15 @@ async def _load_previous(
     except ValueError:
         return None
     watchdog_ts: datetime | None = None
+    newest_air_gap: float | None = None
+    newest_suppressed = False
     if watchdog_row is not None and watchdog_row.date != row.date:
+        newest_air_gap = (
+            float(watchdog_row.air_gap_cm)
+            if watchdog_row.air_gap_cm is not None
+            else None
+        )
+        newest_suppressed = NOISE_SUPPRESSED_SENTINEL in (watchdog_row.raw_flags or "")
         try:
             watchdog_ts = datetime.strptime(
                 watchdog_row.date, "%Y-%m-%d %H:%M:%S"
@@ -100,6 +114,8 @@ async def _load_previous(
         litres_remaining=float(row.litres_remaining),
         air_gap_cm=float(row.air_gap_cm),
         most_recent_date=watchdog_ts,
+        most_recent_air_gap_cm=newest_air_gap,
+        most_recent_suppressed=newest_suppressed,
     )
 
 

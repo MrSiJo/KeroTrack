@@ -26,6 +26,7 @@ from kerotrack.ingest.recalc import (
     SANITY_BOUND_MAX_GAP_HOURS,
     _physical_change_bound_l,
     _raw_air_gap_litres,
+    parse_profile,
 )
 from kerotrack.models.reading import Reading
 from kerotrack.models.refill_period import RefillPeriod
@@ -34,11 +35,12 @@ from kerotrack.settings.service import SettingsService
 logger = logging.getLogger(__name__)
 
 
-async def _detection_snapshot(svc: SettingsService) -> dict[str, float]:
+async def _detection_snapshot(svc: SettingsService) -> dict[str, Any]:
     g = svc.get
     return {
         "tank_capacity_l": float(await g("tank.capacity_l")),
         "tank_height_cm": float(await g("tank.height_cm")),
+        "profile": parse_profile(await g("tank.profile")),
         "max_warm_l_per_day": float(
             await g("detection.max_daily_consumption_warm_l")
         ),
@@ -138,15 +140,18 @@ async def reset_noise_flags(
             safety_multiplier=snap["safety_multiplier"],
             capacity_l=snap["tank_capacity_l"],
             height_cm=snap["tank_height_cm"],
+            profile=snap["profile"],
         )
         curr_raw = _raw_air_gap_litres(
             air_gap_cm=float(curr.air_gap_cm),
             height_cm=snap["tank_height_cm"],
+            profile=snap["profile"],
             capacity_l=snap["tank_capacity_l"],
         )
         trusted_raw = _raw_air_gap_litres(
             air_gap_cm=float(trusted.air_gap_cm),
             height_cm=snap["tank_height_cm"],
+            profile=snap["profile"],
             capacity_l=snap["tank_capacity_l"],
         )
         # Direction-aware gate, mirroring ingest/recalc.py. A level DROP

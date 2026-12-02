@@ -23,7 +23,14 @@ async def test_scheduler_starts_with_all_scheduled_jobs(seeded_settings) -> None
     try:
         assert svc.running is True
         ids = {job.id for job in svc._scheduler.get_jobs()}
-        assert ids == {"analysis", "cost_analysis", "notifier", "buying", "buying_daily_quotes"}
+        assert ids == {
+            "analysis",
+            "cost_analysis",
+            "notifier",
+            "buying",
+            "buying_daily_quotes",
+            "watchdog",
+        }
     finally:
         svc.shutdown()
 
