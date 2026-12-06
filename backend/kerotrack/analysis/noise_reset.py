@@ -53,6 +53,9 @@ async def _detection_snapshot(svc: SettingsService) -> dict[str, Any]:
         "safety_multiplier": float(
             await g("detection.sanity_safety_multiplier")
         ),
+        "confirmed_refill_min_l": float(
+            await g("detection.confirmed_refill_min_l")
+        ),
     }
 
 
@@ -162,9 +165,12 @@ async def reset_noise_flags(
         # suppress. `gap_from_prev_s` tracks the real sample cadence (the
         # outage watchdog); `interval_s` measures against the trusted
         # baseline (chain-noise distance).
+        # Only a delivery sized rise earns the gap release (2026-12-06: an
+        # air gap 0 echo after a 1.5 h gap must not become the baseline).
         is_drop = curr_raw < trusted_raw
+        delivery_sized = curr_raw - trusted_raw >= snap["confirmed_refill_min_l"]
         within_gap = 0 < gap_from_prev_s <= SANITY_BOUND_MAX_GAP_HOURS * 3600
-        if not is_drop and not within_gap:
+        if not is_drop and not within_gap and delivery_sized:
             trusted = curr
             prev = curr
             continue

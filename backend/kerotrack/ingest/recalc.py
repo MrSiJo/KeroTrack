@@ -482,8 +482,16 @@ def process(
             # a real outage, so refill suppression releases once the cadence
             # watchdog gap exceeds SANITY_BOUND_MAX_GAP_HOURS — otherwise we'd
             # eat a real refill that landed while the sensor was offline.
+            # Only a delivery sized rise earns that release: on 2026-12-06 a
+            # 1.5 h gap let an air gap 0 echo (+89 L on a brim full tank)
+            # become the trusted baseline, and every true reading after it
+            # was then suppressed as an impossible drop.
             is_drop = curr_raw_l < prev_raw_l
-            within_gap = 0 < watchdog_gap_s <= SANITY_BOUND_MAX_GAP_HOURS * 3600
+            delivery_sized = curr_raw_l - prev_raw_l >= ctx.confirmed_refill_min_l
+            bound_armed = (
+                0 < watchdog_gap_s <= SANITY_BOUND_MAX_GAP_HOURS * 3600
+                or not delivery_sized
+            )
             # Confirmed delivery: a rise that broke the bound on the previous
             # reading (still suppressed) and holds at the same level now is
             # a real fill, not multipath. Ghost echo plateaus are far
@@ -499,7 +507,7 @@ def process(
             )
             if (
                 abs(curr_raw_l - prev_raw_l) > bound
-                and (is_drop or within_gap)
+                and (is_drop or bound_armed)
                 and not confirmed_refill
             ):
                 refill_flag = "n"

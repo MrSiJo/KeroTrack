@@ -235,3 +235,26 @@ async def test_dry_run_does_not_mutate(sf) -> None:
     # Dry-run: row still flagged as before.
     assert rows[1].leak_detected == "y"
     assert "noise_suppressed" not in (rows[1].raw_flags or "")
+
+
+@pytest.mark.asyncio
+async def test_resets_small_rise_beyond_max_gap(sf) -> None:
+    # 2026-12-06: two missed broadcasts (1.5 h), then an air gap 0
+    # multipath echo near the top of a just brimmed tank. Using the default
+    # straight line tank, 17 cm -> 0 cm is ~152 L: under the 300 L
+    # delivery size, so the gap must not make it the trusted baseline.
+    # The true reading after it must not be stamped.
+    t0 = datetime(2026, 12, 6, 4, 15, 49)
+    await _seed(sf, [
+        _r(t0, air_gap_cm=17.0, litres=1161.1),
+        _r(t0 + timedelta(minutes=90), air_gap_cm=0.0, litres=1250.0),
+        _r(t0 + timedelta(minutes=120), air_gap_cm=17.0, litres=1161.1),
+    ])
+    svc = SettingsService(sf)
+
+    await reset_noise_flags(sf, svc, apply=True)
+
+    async with sf() as session:
+        rows = (await session.execute(select(Reading).order_by(Reading.date))).scalars().all()
+    assert "noise_suppressed" in (rows[1].raw_flags or "")
+    assert "noise_suppressed" not in (rows[2].raw_flags or "")

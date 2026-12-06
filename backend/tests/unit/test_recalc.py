@@ -441,3 +441,37 @@ def test_sanity_bound_allows_single_cm_consumption_tick() -> None:
     result = process(payload, _ctx(), previous=prev)
 
     assert "noise_suppressed" not in str(result["raw_flags"] or "")
+
+
+_PROD_PROFILE = ((0.0, 0.0), (20.0, 95.0), (129.0, 1250.0), (137.0, 1250.0))
+
+
+def test_sanity_bound_suppresses_small_rise_beyond_max_gap() -> None:
+    # 2026-12-06: tank just brimmed, 17 cm air gap (~1,160 L). The sensor
+    # missed two broadcasts (04:15 to 05:45, 1.5 h), then reported an air
+    # gap of 0 (a near the top multipath echo, 1,250 L). An ~89 L rise
+    # cannot be a delivery (minimum order 500 L), so the gap must not
+    # release the bound for it.
+    prev_dt = datetime(2026, 12, 6, 4, 15, 49)
+    curr_dt = datetime(2026, 12, 6, 5, 45, 48)
+    payload = _payload(when=curr_dt, depth_cm=0.0, temp_c=6.0)
+    prev = _prev_at(prev_dt, air_gap_cm=17.0, litres_remaining=1161.1)
+
+    result = process(payload, _ctx(tank_profile=_PROD_PROFILE), previous=prev)
+
+    assert result["refill_detected"] == "n"
+    assert "noise_suppressed" in str(result["raw_flags"] or "")
+
+
+def test_sanity_bound_trusts_delivery_sized_rise_beyond_max_gap() -> None:
+    # A real 500 L delivery landing while the sensor missed broadcasts is
+    # still trusted after the gap: the rise is delivery sized.
+    prev_dt = datetime(2026, 12, 6, 4, 15, 0)
+    curr_dt = prev_dt + timedelta(hours=1, minutes=30)
+    payload = _payload(when=curr_dt, depth_cm=60.0, temp_c=6.0)
+    prev = _prev_at(prev_dt, air_gap_cm=110.0, litres_remaining=260.0)
+
+    result = process(payload, _ctx(tank_profile=_PROD_PROFILE), previous=prev)
+
+    assert "noise_suppressed" not in str(result["raw_flags"] or "")
+    assert result["refill_detected"] == "y"
