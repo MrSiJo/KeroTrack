@@ -6,6 +6,11 @@ export function trusted(row: Sample) {
   return !row.raw_flags?.includes("noise_suppressed");
 }
 
+// Presentation only. Keep the original readings for usage calculations and alerts.
+export function displayLitres(row: Sample & Pick<Reading, "stable_litres_remaining">) {
+  return trusted(row) ? row.stable_litres_remaining ?? row.litres_remaining : null;
+}
+
 // Work on ascending, trusted readings. Net each uninterrupted segment so
 // oscillations cancel. A delivery starts a new segment, never a negative use.
 export function netUse(rows: Sample[]): number | null {

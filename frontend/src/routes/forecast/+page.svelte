@@ -7,6 +7,7 @@
   import StatCard from "$lib/components/StatCard.svelte";
   import { plottedScenarios } from "./forecast";
   import { api } from "$lib/api";
+  import { displayLitres } from "$lib/consumption";
   import { daysUntil, fixed, isoToday, relativeDays } from "$lib/buying";
   import { KEROTRACK_DARK_THEME } from "$lib/charts/theme";
   import {
@@ -30,6 +31,7 @@
   let summary = $state<BuyingSummary | null>(null);
   let today = $state(isoToday());
   let history = $state<HistoryPoint[]>([]);
+  let smoothed = $state(false);
   let trend = $state<HistoryPoint[]>([]);
   let consumptionStats = $state<{ mean: number; std: number }>({
     mean: 0,
@@ -104,12 +106,17 @@
 
   async function loadAll(): Promise<void> {
     loading = true;
+    // Apply the date range before the server's row limit so the latest
+    // levels stay on the chart once the tank has over 25,000 readings.
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - 365);
+    const cutoffStr = cutoff.toISOString().slice(0, 10);
     // Each fetch stands alone: a failing usage endpoint must not hide the
     // runway, and a failing runway must not hide past usage.
     const [latestR, histR, readingsR, buyingR, hoursR] = await Promise.allSettled([
       api.analysisLatest(),
       api.analysisHistory(180),
-      api.readings({ limit: 25000, order: "asc" }),
+      api.readings({ since: cutoffStr, limit: 25000, order: "asc" }),
       api.getBuyingSummary(),
       api.getHeatingHours(400),
     ]);
@@ -133,18 +140,18 @@
       // Keep history compact: last 12 months, one point per day
       // (downsampled to first reading of each calendar day) so the
       // chart isn't drowned out by 17k of sensor broadcasts.
-      const cutoff = new Date();
-      cutoff.setUTCDate(cutoff.getUTCDate() - 365);
-      const cutoffStr = cutoff.toISOString().slice(0, 10);
       const seenDays = new Set<string>();
       const series: HistoryPoint[] = [];
+      smoothed = false;
       for (const r of readingsR.value.items ?? []) {
-        if (r.litres_remaining == null) continue;
+        const litres = displayLitres(r);
+        if (litres == null) continue;
         const day = (r.date ?? "").slice(0, 10);
         if (!day || day < cutoffStr) continue;
         if (seenDays.has(day)) continue;
         seenDays.add(day);
-        series.push({ date: r.date, litres: Number(r.litres_remaining) });
+        if (r.stable_litres_remaining != null) smoothed = true;
+        series.push({ date: r.date, litres });
       }
       history = series;
       // The trend uses every reading of the day (median), not just the
@@ -278,10 +285,8 @@
         </span>
       </div>
       <p class="text-sm text-text-subtle">
-        Daily tank level over the last year. The dotted line is the estimated
-        real level: it follows the sensor where the sensor is reliable, and
-        your expected use (hot water plus Nest heating hours) where the sensor
-        glitches or sticks.
+        Daily tank level over the last year{smoothed ? ", smoothed over up to 24 hours" : ""}.
+        The dotted trend uses expected consumption when the sensor glitches or sticks.
       </p>
       <div class="rounded-lg border border-border bg-bg-panel p-3">
         <ForecastFan

@@ -6,7 +6,7 @@
   import HeroTrends from "$lib/components/HeroTrends.svelte";
   import LineChart from "$lib/components/LineChart.svelte";
   import ScatterChart from "$lib/components/ScatterChart.svelte";
-  import { trusted, dailyUse } from "$lib/consumption";
+  import { trusted, dailyUse, displayLitres } from "$lib/consumption";
   import { api } from "$lib/api";
   import type { Reading } from "$lib/types/api";
 
@@ -88,7 +88,7 @@
   let levelTempSeries = $derived(
     readings.map((r) => ({
       x: r.date,
-      y1: r.litres_remaining ?? null,
+      y1: displayLitres(r),
       y2: r.temperature ?? null,
     })),
   );
@@ -189,7 +189,7 @@
     {:else}
       <LineChart
         data={levelTempSeries}
-        y1Label="Litres"
+        y1Label={readings.some(r => r.stable_litres_remaining != null) ? "Smoothed litres" : "Litres"}
         y2Label="°C"
         height="320px"
       />

@@ -246,6 +246,19 @@ State is tracked in `.release-please-manifest.json`. To skip a release for a win
 
 ## Integrations
 
+The tank gauge and level charts use a trailing 24-hour trimmed mean. At each
+reading, KeroTrack removes the lowest and highest fifth of trusted samples
+(rounded down per tail) and averages the rest. A refill or more than six hours
+between trusted readings starts a new window. Records, usage calculations,
+buying decisions, leak detection and refill detection keep their original inputs.
+
+The status and readings-list APIs expose `stable_litres_remaining` and
+`stable_percentage_remaining` alongside the original fields. The retained
+`oiltank/level` topic uses the smoothed values in `litres_remaining` and
+`percentage_remaining` for existing displays. Integrations needing the sensor
+values should read `raw_litres_remaining` and `raw_percentage_remaining`.
+The timestamp and event flags belong to the latest trusted reading.
+
 - **[KeroTrack-display](https://github.com/MrSiJo/KeroTrack-display)** — CYD ESP32 dashboard. Reads `oiltank/level` and `oiltank/analysis` over MQTT.
 - **Home Assistant** — `ha-oilanalysis.yaml` and `lovelace-dashboard.yaml` provide sensors and a Lovelace dashboard.
 

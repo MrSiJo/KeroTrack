@@ -36,6 +36,7 @@ from kerotrack.models.reading import (
 )
 from kerotrack.publish.mqtt_publisher import MqttPublisher
 from kerotrack.pubsub.bus import PubSubBus
+from kerotrack.services.stable_level import with_stable_levels
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,42 @@ async def _persist_reading(
         await session.commit()
 
 
+async def publish_latest_level(
+    sf: async_sessionmaker, publisher: MqttPublisher, capacity_l: float
+) -> dict[str, Any] | None:
+    """Refresh the retained level using the newest trusted sensor timestamp.
+
+    A delayed packet or rejected echo must not move the display's clock.
+    Use the existing level keys for deployed firmware. The stored reading,
+    detection flags and usage calculations remain sensor-derived.
+    """
+    async with sf() as session:
+        latest = await session.scalar(
+            select(Reading)
+            .where(trusted_readings_clause(), Reading.litres_remaining.is_not(None))
+            .order_by(desc(Reading.date), desc(Reading.id))
+            .limit(1)
+        )
+        if latest is None:
+            return None
+        (level,) = await with_stable_levels(session, [latest], capacity_l)
+    for key in ("litres_remaining", "percentage_remaining"):
+        level[f"raw_{key}"] = level[key]
+        level[key] = level.pop(f"stable_{key}")
+    # SQLite stores numeric Watchman identifiers and status codes as text.
+    for key in ("id", "raw_flags"):
+        value = level[key]
+        if (
+            isinstance(value, str)
+            and len(value) <= 20
+            and value.isdecimal()
+            and str(int(value)) == value
+        ):
+            level[key] = int(value)
+    await publisher.publish_level(level)
+    return level
+
+
 async def handle_payload(
     raw: dict[str, Any],
     *,
@@ -222,8 +259,17 @@ async def handle_payload(
         )
     except Exception:  # noqa: BLE001
         logger.warning("raw capture failed", exc_info=True)
-    await publisher.publish_level(processed)
-    await pubsub.publish("reading", processed)
+    level = await publish_latest_level(sf, publisher, ctx.effective_capacity_l)
+    event = {**processed, "stable_litres_remaining": None, "stable_percentage_remaining": None}
+    if (
+        level is not None
+        and level["date"] == processed["date"]
+        and str(level["id"]) == str(processed["id"])
+        and NOISE_SUPPRESSED_SENTINEL not in str(processed["raw_flags"])
+    ):
+        event["stable_litres_remaining"] = level["litres_remaining"]
+        event["stable_percentage_remaining"] = level["percentage_remaining"]
+    await pubsub.publish("reading", event)
     return processed
 
 

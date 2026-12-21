@@ -3,7 +3,7 @@
   import * as echarts from "echarts";
   import HeroShell from "$lib/components/HeroShell.svelte";
   import { KEROTRACK_DARK_THEME } from "$lib/charts/theme";
-  import { netUse, trusted } from "$lib/consumption";
+  import { displayLitres, netUse, trusted } from "$lib/consumption";
   import { theme } from "$lib/stores/theme";
   import { api } from "$lib/api";
   import type { Reading } from "$lib/types/api";
@@ -46,10 +46,10 @@
   $effect(() => {
     if (!chartEl || readings.length === 0) return;
     chart ??= echarts.init(chartEl, KEROTRACK_DARK_THEME, { renderer: "svg" });
-    const points = readings.map((r) => [r.date, r.litres_remaining]);
+    const points = readings.map((r) => [r.date, displayLitres(r)]);
     const refillPoints = readings
       .filter((r) => r.refill_detected === "y")
-      .map((r) => [r.date, r.litres_remaining]);
+      .map((r) => [r.date, displayLitres(r)]);
     chart.setOption({
       grid: { left: 0, right: 0, top: 4, bottom: 0 },
       xAxis: { type: "time", show: false },

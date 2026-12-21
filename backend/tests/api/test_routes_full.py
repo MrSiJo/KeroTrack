@@ -191,3 +191,30 @@ def test_status_updates_after_seed(client: TestClient) -> None:
     body = client.get("/api/status").json()
     assert body["reading"] is not None
     assert body["reading"]["litres_remaining"] == 900.0
+
+
+def test_stable_status_and_history_keep_sensor_values(client: TestClient) -> None:
+    import asyncio
+    from kerotrack.models.reading import Reading
+
+    async def seed() -> None:
+        state = client.app.state
+        await state.settings_service.set("tank.profile", [[0, 0], [120, 1250]])
+        async with state.session_factory() as session:
+            for h, litres in enumerate([100, 390, 400, 410, 500, 1200]):
+                session.add(Reading(
+                    date=f"2026-04-25 {h:02}:00:00", id="probe", litres_remaining=litres,
+                    raw_flags="noise_suppressed" if h == 5 else None,
+                ))
+            await session.commit()
+
+    asyncio.run(seed())
+    latest = client.get("/api/status").json()["reading"]
+    assert latest["litres_remaining"] == 500
+    assert latest["stable_litres_remaining"] == 400
+    assert latest["stable_percentage_remaining"] == 32
+    page = client.get("/api/readings?limit=1&offset=1").json()["items"]
+    assert page == [latest]
+    history = client.get("/api/readings?since=2026-04-25%2004:00:00&order=asc").json()["items"]
+    assert history[0] == latest
+    assert history[1]["stable_litres_remaining"] is None

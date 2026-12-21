@@ -1,5 +1,6 @@
 <script lang="ts">
   import TankSilhouette from "$lib/components/TankSilhouette.svelte";
+  import { displayLitres } from "$lib/consumption";
   import { daysUntil, isoToday, relativeDays } from "$lib/buying";
   import { activeScenario, formatDate, formatStamp } from "$lib/countdown";
   import { liveStatus } from "$lib/stores/liveStatus";
@@ -37,10 +38,13 @@
 
 <section aria-label="Tank overview" class="grid items-center gap-5 rounded-xl border border-border bg-bg-panel p-4 sm:grid-cols-[2fr_3fr] sm:p-6 md:grid-cols-1 lg:grid-cols-[2fr_3fr] lg:gap-10">
   <div class="mx-auto w-full min-w-0 max-w-[340px]">
-    <TankSilhouette percentage={pct} litres={reading?.litres_remaining ?? null}
+    <TankSilhouette percentage={reading?.stable_percentage_remaining ?? pct} litres={reading ? displayLitres(reading) : null}
       {capacity} bars={reading?.bars_remaining ?? null} {lengthCm} {heightCm} {lowThreshold} />
     {#if reading?.date}
       <p class="mt-2 text-center text-xs text-text-muted">
+        {#if reading.stable_litres_remaining != null}
+          <span class="block">Smoothed level · up to 24 hours</span>
+        {/if}
         {formatStamp(reading.date)}
         {#if reading.bars_remaining != null} · {reading.bars_remaining}/10 bars{/if}
       </p>

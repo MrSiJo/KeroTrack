@@ -8,7 +8,9 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import asc, desc, delete, func, select, update
 
+from kerotrack.ingest.recalc import context_from_settings
 from kerotrack.models.reading import Reading
+from kerotrack.services.stable_level import with_stable_levels
 
 router = APIRouter(prefix="/api/readings", tags=["readings"])
 
@@ -56,12 +58,14 @@ async def list_readings(
         ).scalar_one()
         rows = (
             await session.execute(
-                stmt.order_by(direction(Reading.date)).limit(limit).offset(offset)
+                stmt.order_by(direction(Reading.date), direction(Reading.id)).limit(limit).offset(offset)
             )
         ).scalars().all()
+        ctx = await context_from_settings(request.app.state.settings_service)
+        items = await with_stable_levels(session, rows, ctx.effective_capacity_l)
     return {
         "total": int(total),
-        "items": [_to_dict(r) for r in rows],
+        "items": items,
         "limit": limit,
         "offset": offset,
     }

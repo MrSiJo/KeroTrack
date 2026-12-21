@@ -48,6 +48,8 @@ export type Reading = {
   id: string;
   temperature: number | null;
   litres_remaining: number | null;
+  stable_litres_remaining?: number | null;
+  stable_percentage_remaining?: number | null;
   litres_used_since_last: number | null;
   percentage_remaining: number | null;
   oil_depth_cm: number | null;

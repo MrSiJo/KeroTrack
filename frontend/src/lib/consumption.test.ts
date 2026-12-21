@@ -1,9 +1,21 @@
 import { expect, it } from "vitest";
-import { dailyUse, netUse, trusted } from "./consumption";
+import { dailyUse, displayLitres, netUse, trusted } from "./consumption";
 
 const row = (hour: number, litres: number, refill = "n") => ({
   date: new Date(Date.UTC(2026, 0, 1, hour)).toISOString(),
   litres_remaining: litres, refill_detected: refill, raw_flags: null,
+});
+
+it("shows stable litres without smoothing the inputs to consumption", () => {
+  const data = [
+    { ...row(0, 120), stable_litres_remaining: 114 },
+    { ...row(1, 110), stable_litres_remaining: 113 },
+  ];
+  expect(data.map(displayLitres)).toEqual([114, 113]);
+  expect(netUse(data)).toBe(10);
+  expect(displayLitres({ ...row(2, 20), stable_litres_remaining: 0 })).toBe(0);
+  expect(displayLitres(row(3, 20))).toBe(20);
+  expect(displayLitres({ ...row(4, 0), raw_flags: "noise_suppressed" })).toBeNull();
 });
 
 it("splits at deliveries without treating jitter as additional usage", () => {
