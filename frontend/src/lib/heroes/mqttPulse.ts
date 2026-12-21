@@ -16,3 +16,12 @@ export function bucketMessagesPerMinute(
   }
   return buckets;
 }
+
+export function recentActivity(items: { topic: string; ts: number }[], now: number) {
+  const hour = items.filter(item => item.ts * 1000 >= now - WINDOW_MIN * 60000 && item.ts * 1000 <= now);
+  return {
+    latest: items.length ? Math.max(...items.map(item => item.ts * 1000)) : null,
+    topics: new Set(hour.map(item => item.topic)).size,
+    times: hour.map(item => item.ts * 1000),
+  };
+}

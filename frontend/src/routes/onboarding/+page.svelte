@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { goto } from "$app/navigation";
 
   import { api, ApiError } from "$lib/api";
@@ -10,6 +10,9 @@
   let saving = $state(false);
   let loaded = $state(false);
   let error = $state<string | null>(null);
+  let heading: HTMLHeadingElement;
+  let alert = $state<HTMLParagraphElement>();
+  const stages = ["Sensor", "Tank", "Boiler"];
 
   // Pre-filled from the live settings snapshot in onMount so the wizard
   // never drifts from the catalogue defaults in backend/.../schema.py.
@@ -39,9 +42,16 @@
   // Snapshot of values at load time, used to send only changed keys.
   let initial: Record<string, unknown> = {};
 
-  onMount(async () => {
+  onMount(() => { void loadSettings(); });
+
+  async function loadSettings() {
+    error = null;
     await settings.refresh();
     const snapshot = get(settings);
+    if (snapshot.error) {
+      error = "Could not load your settings. Check the connection and try again.";
+      return;
+    }
     const lookup = (k: string) =>
       snapshot.items.find((i) => i.key === k)?.value;
     const str = (k: string, fallback = "") => {
@@ -93,13 +103,13 @@
       "boiler.efficiency_pct": boilerEfficiency,
     };
     loaded = true;
-  });
-
-  function next() {
-    if (step < 3) step += 1;
   }
-  function back() {
-    if (step > 1) step -= 1;
+
+  async function moveTo(next: number) {
+    step = next;
+    await tick();
+    heading.focus();
+    heading.scrollIntoView({ block: "start" });
   }
 
   function dismiss() {
@@ -110,6 +120,7 @@
   }
 
   async function finish() {
+    if (!loaded || saving) return;
     saving = true;
     error = null;
     const current: Record<string, unknown> = {
@@ -141,6 +152,12 @@
         const res = await api.bulkSetSettings(diff);
         if (res.errors && res.errors.length > 0) {
           // The endpoint answers 200 even when keys are rejected.
+          for (const key of res.saved) {
+            if (key === "mqtt.password") mqttPassword = "";
+            else initial[key] = current[key];
+          }
+          const group = res.errors[0].key.split(".")[0];
+          step = group === "mqtt" ? 1 : group === "tank" ? 2 : 3;
           const schema = get(settings).schema;
           error = formatSaveErrors(
             res.errors.map((e) => ({
@@ -160,166 +177,178 @@
       error = err instanceof ApiError ? err.message : (err as Error).message;
     } finally {
       saving = false;
+      if (error) {
+        await tick();
+        alert?.focus();
+      }
     }
   }
 </script>
 
-<div class="mx-auto flex min-h-screen max-w-2xl flex-col items-stretch justify-center p-6">
-  <div class="rounded-lg border border-border bg-bg-panel p-6">
-    <header class="flex items-center justify-between">
-      <div>
-        <h1 class="text-lg font-semibold text-text">Welcome to KeroTrack</h1>
-        <p class="text-xs text-text-subtle">A few things to set up before you start tracking. Step {step} of 3.</p>
-      </div>
-      <button
-        type="button"
-        class="text-[11px] text-text-subtle hover:text-text"
-        onclick={dismiss}
-      >
-        Skip — I'll set this up later
-      </button>
-    </header>
+<div class="mx-auto min-w-0 max-w-2xl rounded-xl border border-border bg-bg-panel p-4 sm:p-6">
+  <header class="flex flex-wrap items-center justify-between gap-x-4">
+    <h1 bind:this={heading} tabindex="-1" class="scroll-mt-5 text-xl font-semibold text-text">
+      Set up KeroTrack
+      <span class="sr-only">Step {step} of 3, {stages[step - 1]}</span>
+    </h1>
+    <button
+      type="button"
+      class="text-sm text-text-muted underline underline-offset-4 hover:text-text"
+      onclick={dismiss}
+      disabled={saving}
+    >
+      Set up later
+    </button>
+  </header>
 
-    <div class="mt-4 flex items-center gap-2">
-      {#each [1, 2, 3] as s}
-        <div class={`h-1 flex-1 rounded ${s <= step ? "bg-brand-blue" : "bg-border"}`}></div>
-      {/each}
-    </div>
+  <ol class="mt-4 grid grid-cols-3 gap-2 text-sm">
+    {#each stages as stage, i}
+      <li aria-current={step === i + 1 ? "step" : undefined}
+        class={`border-t-4 pt-2 ${i < step ? "border-brand-blue" : "border-border"} ${i + 1 === step ? "font-semibold" : "text-text-muted"}`}>
+        {i + 1}. {stage}
+      </li>
+    {/each}
+  </ol>
 
+  {#if error}
+    <p role="alert" tabindex="-1" bind:this={alert} class="mt-4 text-sm text-brand-red [overflow-wrap:anywhere]">{error}</p>
+  {/if}
+
+  {#if !loaded}
     {#if error}
-      <p class="mt-4 text-xs text-brand-red">{error}</p>
-    {/if}
-
-    {#if step === 1}
-      <section class="mt-6 space-y-3">
-        <h2 class="text-sm font-medium text-text">MQTT broker</h2>
-        <p class="text-[11px] text-text-subtle">Where readings come from. The Watchman sensor publishes here; KeroTrack subscribes.</p>
-        <label class="block">
-          <span class="text-[11px] text-text-muted">Host</span>
-          <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={mqttBroker} placeholder="e.g. mqtt.lan" />
-        </label>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Port</span>
-            <input type="number" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={mqttPort} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Username</span>
-            <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={mqttUsername} />
-          </label>
-        </div>
-        <label class="block">
-          <span class="text-[11px] text-text-muted">Password (leave blank if unauthenticated)</span>
-          <input type="password" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={mqttPassword} autocomplete="new-password" />
-        </label>
-        <label class="block">
-          <span class="text-[11px] text-text-muted">Readings topic (subscribe — what the LilyGO publishes to)</span>
-          <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm font-mono text-text" bind:value={mqttTopicReadings} placeholder="lilygo/+/RTL_433toMQTT/Oil-SonicAdv/+" />
-          <span class="mt-1 block text-[10px] text-text-subtle">Default matches the standard LilyGO LoRa32 + OpenMQTTGateway shape. <code>+</code> wildcards each path level so the device hostname and Watchman ID don't matter.</span>
-        </label>
-
-        <details class="rounded border border-border bg-bg-elev/50 px-3 py-2">
-          <summary class="cursor-pointer text-[11px] text-text-muted hover:text-text">Advanced — output topics</summary>
-          <div class="mt-3 space-y-3">
-            <p class="text-[10px] text-text-subtle">KeroTrack publishes the enriched reading + analytics + cost figures back to MQTT under these topics. Defaults are KeroDisplay/Home-Assistant compatible — only change them if you need to namespace your broker.</p>
-            <label class="block">
-              <span class="text-[11px] text-text-muted">Level topic (publish)</span>
-              <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm font-mono text-text" bind:value={mqttTopicReadingsPublish} />
-            </label>
-            <label class="block">
-              <span class="text-[11px] text-text-muted">Analysis topic (publish)</span>
-              <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm font-mono text-text" bind:value={mqttTopicAnalytics} />
-            </label>
-            <label class="block">
-              <span class="text-[11px] text-text-muted">Cost analysis topic (publish)</span>
-              <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm font-mono text-text" bind:value={mqttTopicCostanalysis} />
-            </label>
-          </div>
-        </details>
-      </section>
-    {:else if step === 2}
-      <section class="mt-6 space-y-3">
-        <h2 class="text-sm font-medium text-text">Tank dimensions</h2>
-        <p class="text-[11px] text-text-subtle">Your tank's capacity and physical size. Used for level calculations and the silhouette on the dashboard. Defaults match a standard 1225 L domestic tank — adjust if yours is different.</p>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Capacity (L)</span>
-            <input type="number" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={tankCapacity} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Length (cm)</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={tankLength} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Width (cm)</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={tankWidth} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Height (cm)</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={tankHeight} />
-          </label>
-        </div>
-      </section>
+      <button class="mt-3 text-sm underline" onclick={loadSettings}>Retry</button>
     {:else}
-      <section class="mt-6 space-y-3">
-        <h2 class="text-sm font-medium text-text">Boiler (optional)</h2>
-        <p class="text-[11px] text-text-subtle">Used for cost analysis and consumption modelling. Defaults are reasonable averages — fill in what you know, leave the rest.</p>
-        <div class="grid grid-cols-2 gap-3">
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Model</span>
-            <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerModel} placeholder="e.g. Worcester Greenstar" />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Burner</span>
-            <input class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerBurner} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Nozzle (gph)</span>
-            <input type="number" step="0.01" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerNozzle} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Efficiency %</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerEfficiency} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Input (kW)</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerInputKw} />
-          </label>
-          <label class="block">
-            <span class="text-[11px] text-text-muted">Output (kW)</span>
-            <input type="number" step="0.1" class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text" bind:value={boilerOutputKw} />
-          </label>
-        </div>
-      </section>
+      <p role="status" class="mt-4 text-sm text-text-muted">Loading settings…</p>
     {/if}
+  {:else}
+    <form onsubmit={(event) => {
+      event.preventDefault();
+      if (step < 3) void moveTo(step + 1);
+      else void finish();
+    }}>
+      <fieldset disabled={saving} class="min-w-0">
+        {#if step === 1}
+          <section class="mt-6 space-y-3">
+            <h2 class="text-base font-semibold">Connect your sensor</h2>
+            <p class="text-sm text-text-muted">Enter the MQTT broker your gateway uses to send tank readings. You can change these details later in Settings.</p>
+            <label class="block min-w-0">
+              <span class="text-sm text-text-muted">Host</span>
+              <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" required bind:value={mqttBroker} placeholder="e.g. mqtt.lan" />
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Port</span>
+                <input type="number" required class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" min="1" max="65535" bind:value={mqttPort} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Username</span>
+                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttUsername} />
+              </label>
+            </div>
+            <label class="block min-w-0">
+              <span class="text-sm text-text-muted">Broker password</span>
+              <input type="password" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttPassword} autocomplete="new-password" />
+              <span class="mt-1 block text-xs text-text-muted">Leave blank to keep the current password or if none is needed.</span>
+            </label>
+            <label class="block min-w-0">
+              <span class="text-sm text-text-muted">Incoming readings topic</span>
+              <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" required bind:value={mqttTopicReadings} placeholder="lilygo/+/RTL_433toMQTT/Oil-SonicAdv/+" />
+              <span class="mt-1 block text-xs text-text-muted">The default works with LilyGO and OpenMQTTGateway. Each <code>+</code> matches one part of the topic, such as the sensor ID.</span>
+            </label>
 
-    <footer class="mt-6 flex items-center justify-between">
-      <button
-        type="button"
-        class="rounded border border-border px-3 py-1.5 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
-        onclick={back}
-        disabled={step === 1}
-      >
-        ← Back
-      </button>
-      {#if step < 3}
-        <button
-          type="button"
-          class="rounded bg-brand-blue px-4 py-1.5 text-xs font-medium text-white"
-          onclick={next}
-        >
-          Next →
-        </button>
-      {:else}
-        <button
-          type="button"
-          class="rounded bg-brand-blue px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-          onclick={finish}
-          disabled={saving || !loaded}
-        >
-          {saving ? "Saving…" : !loaded ? "Loading…" : "Save & finish"}
-        </button>
-      {/if}
-    </footer>
-  </div>
+            <details class="rounded border border-border bg-bg-elev/50 px-3 py-2">
+              <summary class="cursor-pointer text-sm text-text-muted hover:text-text">Advanced output topics</summary>
+              <div class="mt-3 space-y-3">
+                <p class="text-xs text-text-subtle">KeroTrack sends readings, forecasts and costs to these topics. Keep the defaults for KeroDisplay and Home Assistant.</p>
+                <label class="block min-w-0">
+                  <span class="text-sm text-text-muted">Level topic (publish)</span>
+                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicReadingsPublish} />
+                </label>
+                <label class="block min-w-0">
+                  <span class="text-sm text-text-muted">Analysis topic (publish)</span>
+                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicAnalytics} />
+                </label>
+                <label class="block min-w-0">
+                  <span class="text-sm text-text-muted">Cost analysis topic (publish)</span>
+                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicCostanalysis} />
+                </label>
+              </div>
+            </details>
+          </section>
+        {:else if step === 2}
+          <section class="mt-6 space-y-3">
+            <h2 class="text-base font-semibold text-text">Tank dimensions</h2>
+            <p class="text-sm text-text-subtle">Check the capacity and dimensions against your tank specifications. KeroTrack uses them to display the oil level.</p>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Capacity (L)</span>
+                <input type="number" required class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" step="any" bind:value={tankCapacity} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Length (cm)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankLength} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Width (cm)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankWidth} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Height (cm)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankHeight} />
+              </label>
+            </div>
+          </section>
+        {:else}
+          <section class="mt-6 space-y-3">
+            <h2 class="text-base font-semibold text-text">Boiler (optional)</h2>
+            <p class="text-sm text-text-subtle">These details help estimate costs and consumption. Keep the existing values for anything you’re unsure of.</p>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Model</span>
+                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerModel} placeholder="e.g. Worcester Greenstar" />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Burner</span>
+                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerBurner} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Nozzle (gph)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerNozzle} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Efficiency %</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerEfficiency} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Input (kW)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerInputKw} />
+              </label>
+              <label class="block min-w-0">
+                <span class="text-sm text-text-muted">Output (kW)</span>
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerOutputKw} />
+              </label>
+            </div>
+          </section>
+        {/if}
+
+        <p class="mt-5 text-sm text-text-muted">Save all three steps at the end. Choosing “Set up later” discards unsaved changes.</p>
+        <footer class="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            class="rounded border border-border px-3 py-1.5 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
+            onclick={() => moveTo(step - 1)}
+            disabled={step === 1}
+          >
+            ← Back
+          </button>
+            <button
+              type="submit"
+              class="rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              {step < 3 ? `Next · ${stages[step]}` : saving ? "Saving…" : "Save and finish"}
+            </button>
+        </footer>
+      </fieldset>
+    </form>
+  {/if}
 </div>

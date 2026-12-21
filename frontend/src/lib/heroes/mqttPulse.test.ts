@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bucketMessagesPerMinute } from "./mqttPulse";
+import { bucketMessagesPerMinute, recentActivity } from "./mqttPulse";
 
 describe("bucketMessagesPerMinute", () => {
   it("returns 60 zero-buckets for an empty list", () => {
@@ -38,4 +38,10 @@ describe("bucketMessagesPerMinute", () => {
     );
     expect(buckets[59]).toBe(3);
   });
+});
+
+it("reports the newest message and only counts topics from the last hour", () => {
+  const items = [{topic:"level", ts: 9999}, {topic:"level", ts: 9998}, {topic:"other", ts: 1200}];
+  expect(recentActivity(items, 10000000)).toEqual({ latest: 9999000, topics: 1, times: [9999000, 9998000] });
+  expect(recentActivity([], 10000000).latest).toBeNull();
 });

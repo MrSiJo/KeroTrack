@@ -25,13 +25,13 @@
   <div class="divide-y divide-border">
     {#each items as item, i (item.ts + ":" + item.topic + ":" + i)}
       <article
-        class="flex items-start gap-4 px-4 py-2.5 font-mono text-xs"
+        class="flex flex-col items-start gap-2 lg:flex-row lg:gap-4 px-4 py-2.5 font-mono text-xs"
         class:flash={i === 0 && flashKey > 0}
         data-flash-key={i === 0 ? flashKey : undefined}
       >
         <span class="text-text-subtle tabular-nums">{fmtTs(item.ts)}</span>
-        <span class="text-brand-blue-2">{item.topic}</span>
-        <pre class="flex-1 whitespace-pre-wrap break-all">{fmtPayload(item.payload)}</pre>
+        <span class="break-all text-brand-blue-2 lg:max-w-[35%]">{item.topic}</span>
+        <pre class="min-w-0 max-w-full lg:flex-1 whitespace-pre-wrap break-all">{fmtPayload(item.payload)}</pre>
       </article>
     {/each}
     {#if !items.length}
@@ -58,7 +58,7 @@
     }
   }
 
-  .flash {
-    animation: mqtt-flash 700ms ease-out;
+  @media (prefers-reduced-motion: no-preference) {
+    .flash { animation: mqtt-flash 700ms ease-out; }
   }
 </style>

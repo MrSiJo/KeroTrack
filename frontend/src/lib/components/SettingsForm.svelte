@@ -3,7 +3,7 @@
   import cronstrue from "cronstrue";
   import { api, ApiError } from "$lib/api";
   import { settings } from "$lib/stores/settings";
-  import { activeGroup, search } from "$lib/stores/settingsUi";
+  import { activeGroup, groupLabel, search } from "$lib/stores/settingsUi";
   import type { SettingDef, SettingItem } from "$lib/types/api";
   import CalibrationPanel from "$lib/components/CalibrationPanel.svelte";
   import RunPanel from "$lib/components/RunPanel.svelte";
@@ -11,7 +11,7 @@
   type Props = {
     pending: Record<string, unknown>;
     fieldErrors?: Record<string, string>;
-    onReset?: () => void;
+    onReset?: (keys: string[]) => void;
     onChange: (key: string, value: unknown) => void;
   };
   let { pending, fieldErrors = {}, onReset, onChange }: Props = $props();
@@ -96,7 +96,9 @@
         .filter(
           (i) =>
             i.key.toLowerCase().includes(q) ||
-            (i.label ?? "").toLowerCase().includes(q),
+            (i.label ?? "").toLowerCase().includes(q) ||
+            (i.description ?? "").toLowerCase().includes(q) ||
+            groupLabel(i.group).toLowerCase().includes(q),
         );
     }
     if ($activeGroup === "account") return [];
@@ -109,6 +111,7 @@
 
   let burnerVisible = $derived(visibleItems().some((i) => i.key === BURNER_KEY));
 
+  let resetError = $state<string | null>(null);
   let resettingGroup = $state(false);
 
   async function resetGroup() {
@@ -116,21 +119,24 @@
     if (!items.length) return;
     if (
       !confirm(
-        `Reset all ${items.length} ${$activeGroup} settings to their default values? This is immediate; pending unsaved changes will be discarded.`,
+        `Reset all ${items.length} ${$activeGroup} settings to their default values? This takes effect immediately and discards unsaved changes in this group.`,
       )
     ) {
       return;
     }
+    resetError = null;
     resettingGroup = true;
+    const resetKeys: string[] = [];
     try {
       for (const item of items) {
         await api.resetSetting(item.key);
+        resetKeys.push(item.key);
       }
-      await settings.refresh();
-      onReset?.();
     } catch (err) {
-      console.error("reset failed", err);
+      resetError = `Reset stopped after ${resetKeys.length} of ${items.length} settings. ${(err as Error).message}`;
     } finally {
+      onReset?.(resetKeys);
+      await settings.refresh();
       resettingGroup = false;
     }
   }
@@ -162,13 +168,13 @@
   }
 </script>
 
-<section class="flex-1 rounded-lg border border-border bg-bg-panel">
-  <header class="flex items-center justify-between border-b border-border px-4 py-2">
+<section class="min-w-0 rounded-lg [overflow-wrap:anywhere] border border-border bg-bg-panel">
+  <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
     <div>
-      <div class="text-xs font-medium uppercase tracking-wide text-text-muted">
-        {$search.trim() ? "Search results" : $activeGroup}
+      <div class="text-base font-semibold">
+        {$search.trim() ? "Search results" : groupLabel($activeGroup)}
       </div>
-      <div class="text-[11px] text-text-subtle">
+      <div role="status" class="text-xs text-text-subtle">
         {$search.trim()
           ? `${visibleItems().length} match${visibleItems().length === 1 ? "" : "es"}`
           : `${visibleItems().length} setting${visibleItems().length === 1 ? "" : "s"}`}
@@ -177,7 +183,7 @@
     {#if !$search.trim() && $activeGroup !== "account" && $activeGroup !== "maintenance"}
       <button
         type="button"
-        class="rounded border border-border px-2 py-1 text-[11px] text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
+        class="rounded border border-border px-2 py-1 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
         onclick={resetGroup}
         disabled={resettingGroup}
       >
@@ -186,28 +192,29 @@
     {/if}
   </header>
 
+  {#if resetError}<p role="alert" class="px-4 py-2 text-sm text-brand-red">{resetError}</p>{/if}
   {#if $activeGroup === "account" && !$search.trim()}
-    <form class="grid max-w-md gap-3 px-4 py-4" onsubmit={changePassword}>
+    <form class="grid min-w-0 max-w-md gap-3 px-4 py-4" onsubmit={changePassword}>
       <input
         type="password"
-        placeholder="Current password"
-        class="rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        aria-label="Current password" placeholder="Current password"
+        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={oldPassword}
         autocomplete="current-password"
         required
       />
       <input
         type="password"
-        placeholder="New password (min 12 chars)"
-        class="rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        aria-label="New password (min 12 chars)" placeholder="New password (min 12 chars)"
+        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={newPassword}
         autocomplete="new-password"
         required
       />
       <input
         type="password"
-        placeholder="Confirm new password"
-        class="rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        aria-label="Confirm new password" placeholder="Confirm new password"
+        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={confirmPassword}
         autocomplete="new-password"
         required
@@ -230,25 +237,22 @@
     <div class="divide-y divide-border">
       {#each visibleItems() as item (item.key)}
         {@const def = defFor(item.key)}
-        <div class="group grid grid-cols-12 items-center gap-3 px-4 py-2.5">
-          <label class="col-span-5 text-sm text-text">
-            <span class="inline-flex items-center gap-1">
+        <div class="grid min-w-0 items-center gap-2 px-4 py-4 xl:grid-cols-[2fr_3fr] xl:gap-4">
+          <div class="min-w-0">
+            <label for={`setting-${item.key}`} class="text-sm font-medium">
               {def?.label ?? item.label}
-              {#if def?.description}
-                <span class="info group relative inline-block cursor-help text-text-subtle" tabindex="0" aria-label={def.description}>
-                  ⓘ
-                  <span class="pointer-events-none invisible absolute left-1/2 top-full z-10 mt-1 w-64 -translate-x-1/2 rounded border border-border bg-bg-elev px-2 py-1 text-[11px] text-text shadow-lg group-hover:visible group-focus:visible">
-                    {def.description}
-                  </span>
-                </span>
-              {/if}
-            </span>
-            <div class="font-mono text-[10px] text-text-subtle opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">{item.key}</div>
-          </label>
-          <div class="col-span-7">
+            </label>
+            {#if def?.description}
+              <p id={`help-${item.key}`} class="mt-1 text-xs text-text-muted">{def.description}</p>
+            {/if}
+            {#if $search.trim()}
+              <p class="mt-1 text-xs text-text-subtle">{groupLabel(item.group)} · {item.key}</p>
+            {/if}
+          </div>
+          <div class="min-w-0">
             {#if item.key === "notifications.apprise_urls"}
               {@const lines = Array.isArray(display(item)) ? (display(item) as string[]).join("\n") : ""}
-              <textarea
+              <textarea id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 rows="3"
                 placeholder="One URL per line, e.g. gotify://gotify.lan/AbC123"
@@ -260,7 +264,7 @@
                 >{lines}</textarea
               >
             {:else if item.key === "web.theme_default"}
-              <select
+              <select id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 class="w-32 rounded border border-border bg-bg-elev px-2 py-1 text-xs"
                 value={display(item) as string}
                 onchange={(e) => onChange(item.key, (e.currentTarget as HTMLSelectElement).value)}
@@ -270,13 +274,13 @@
                 <option value="system">System (auto)</option>
               </select>
             {:else if item.value_type === "bool"}
-              <input
+              <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="checkbox"
                 checked={display(item) as boolean}
                 onchange={(e) => onChange(item.key, (e.currentTarget as HTMLInputElement).checked)}
               />
             {:else if item.value_type === "json"}
-              <textarea
+              <textarea id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 rows="2"
                 oninput={(e) => {
@@ -289,7 +293,7 @@
                 >{JSON.stringify(display(item) ?? [], null, 2)}</textarea
               >
             {:else if item.value_type === "secret"}
-              <input
+              <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="password"
                 placeholder="(unchanged — type to set new value)"
                 class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
@@ -298,7 +302,7 @@
             {:else if item.value_type === "cron"}
               {@const cronValue = (display(item) ?? "") as string}
               {@const fires = nextCronFires(cronValue)}
-              <input
+              <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="text"
                 class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 value={cronValue}
@@ -307,12 +311,12 @@
               {#if cronValue.trim()}
                 {@const human = describeCron(cronValue)}
                 {#if human}
-                  <div class="mt-1 text-[11px] text-text-muted">{human}</div>
+                  <div class="mt-1 text-xs text-text-muted">{human}</div>
                 {/if}
               {/if}
               {#if fires.length > 0}
                 <div class="mt-1 space-y-0.5 text-xs text-text-subtle">
-                  <div class="font-medium text-text-muted">Next 3 fires:</div>
+                  <div class="font-medium text-text-muted">Next three runs</div>
                   {#each fires as fire}
                     <div>· {fire}</div>
                   {/each}
@@ -321,7 +325,7 @@
                 <div class="mt-1 text-xs text-brand-red">Invalid cron expression</div>
               {/if}
             {:else if item.value_type === "int" || item.value_type === "float"}
-              <input
+              <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="number"
                 step={def?.step ?? (item.value_type === "int" ? 1 : "any")}
                 class="w-32 rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
@@ -332,7 +336,7 @@
                 }}
               />
             {:else}
-              <input
+              <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="text"
                 class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 value={display(item) as string}
@@ -352,7 +356,7 @@
         <CalibrationPanel onUseMinutes={(m) => onChange(BURNER_KEY, m)} />
       {/if}
       {#if visibleItems().length === 0}
-        <p class="px-4 py-6 text-sm text-text-subtle">No matches.</p>
+        <p class="px-4 py-6 text-sm text-text-subtle">No settings found. Try a different keyword or clear the search.</p>
       {/if}
     </div>
   {/if}

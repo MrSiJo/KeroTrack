@@ -67,7 +67,7 @@
   <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
     <button
       class="flex flex-col rounded border border-border bg-bg-elev px-3 py-2 text-left text-sm transition hover:border-brand-blue disabled:opacity-50"
-      on:click={() => runJob("analysis")}
+      onclick={() => runJob("analysis")}
       disabled={states.analysis.busy}
     >
       <span class="font-medium text-text">
@@ -85,7 +85,7 @@
 
     <button
       class="flex flex-col rounded border border-border bg-bg-elev px-3 py-2 text-left text-sm transition hover:border-brand-blue disabled:opacity-50"
-      on:click={() => runJob("cost_analysis")}
+      onclick={() => runJob("cost_analysis")}
       disabled={states.cost_analysis.busy}
     >
       <span class="font-medium text-text">
@@ -107,7 +107,7 @@
 
     <button
       class="flex flex-col rounded border border-border bg-bg-elev px-3 py-2 text-left text-sm transition hover:border-brand-blue disabled:opacity-50"
-      on:click={() => runJob("notifier", { test: true })}
+      onclick={() => runJob("notifier", { test: true })}
       disabled={states.notifier.busy}
     >
       <span class="font-medium text-text">

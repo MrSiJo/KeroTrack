@@ -39,6 +39,7 @@ async function simulate(page: Page, state: State) {
   const items = [
     { group: "tank", key: "tank.capacity_l", label: "Tank capacity", value_type: "int", value: 1000 },
     { group: "mqtt", key: "mqtt.broker", label: "Broker host", value_type: "string", value: "example.invalid" },
+    { group: "mqtt", key: "mqtt.topic_readings", label: "Reading topic", value_type: "string", value: "oil/readings" },
   ];
   const analysis = missing ? null : {
     latest_reading_date: rows[0].date, estimated_days_remaining: 40,
@@ -51,6 +52,8 @@ async function simulate(page: Page, state: State) {
       last_reading_at: rows[0]?.date ?? null, age_seconds: missing ? null : age },
     status: { reading: rows[0] ?? null, analysis, cost: null },
     "analysis/latest": analysis,
+    "mqtt-feed": { items: [{ topic: "sensor/" + "tank".repeat(20), ts: now / 1000 - 60,
+      payload: { message: "sample".repeat(30) } }] },
     "buying/summary": {
       state: missing ? "unknown" : "wait", updated_at: new Date(now).toISOString(),
       trigger_ppl: 60, headroom_l: missing ? null : 600,
@@ -59,7 +62,7 @@ async function simulate(page: Page, state: State) {
       context: {}, hw_l_per_day: 1, k: 0.5,
     },
     "buying/quotes": { items: quotes },
-    settings: { items, groups: { tank: [items[0]], mqtt: [items[1]] } },
+    settings: { items, groups: { tank: [items[0]], mqtt: items.slice(1) } },
     "settings/schema": { catalogue: items.map(item => ({ ...item, default: item.value })) },
   };
   await page.route("**/*", route => {
@@ -182,5 +185,22 @@ test("history filters, chart ranges and cost guidance fit on mobile", async ({ p
     }
     await page.screenshot({ path: info.outputPath(route + ".png") });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+});
+
+test("mobile settings search and onboarding steps", async ({page}, info) => {
+  await simulate(page, "fresh");
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.goto(origin + "/settings");
+  await page.getByLabel("Settings category").selectOption("mqtt");
+  await expect(page.getByLabel("Broker host")).toBeVisible();
+  await page.getByLabel("Search all settings").fill("capacity");
+  await expect(page.getByLabel("Tank capacity")).toBeVisible();
+  await page.goto(origin + "/onboarding");
+  for (const step of ["Tank", "Boiler"]) {
+    await page.getByRole("button", { name: /Next/ }).click();
+    await expect(page.getByRole("button", { name: step === "Tank" ? /Next.*Boiler/ : /Save and finish/ })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: info.outputPath(step + ".png") });
   }
 });

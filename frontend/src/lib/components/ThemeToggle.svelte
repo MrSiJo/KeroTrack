@@ -4,7 +4,7 @@
 
 <button
   class="rounded border border-border px-2 py-1 text-xs text-text-muted hover:text-brand-blue"
-  on:click={() => theme.toggle()}
+  onclick={() => theme.toggle()}
   aria-label="Toggle theme"
 >
   {$theme === "dark" ? "Light" : "Dark"}
