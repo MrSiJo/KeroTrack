@@ -7,7 +7,8 @@ least ``MIN_DAILY_ROWS_FOR_MONTH`` daily rows its total is rolled up into
 ``nest_heating_monthly`` with source ``daily``, unless that month already
 has a ``report`` row (imported from the Nest Home Report, never overwritten).
 
-Payload values are never logged; only counts and reasons.
+Optional non-retained thermal messages use the same topic and an independent
+hourly table. Payload values are never logged; only counts and reasons.
 """
 
 from __future__ import annotations
@@ -17,16 +18,18 @@ import csv
 import logging
 import math
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from kerotrack.clock import local_now_str
 from kerotrack.models.nest_heating_daily import NestHeatingDaily
 from kerotrack.models.nest_heating_monthly import NestHeatingMonthly
+from kerotrack.models.thermal import ThermalSample
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +48,7 @@ def _finite_number(value: Any) -> float | None:
         return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if math.isfinite(out) else None
 
@@ -110,8 +113,30 @@ async def store_nest_daily(
         await session.commit()
 
 
+async def _store_thermal(raw: dict, sf: async_sessionmaker) -> bool:
+    hour = raw.get("hour")
+    if not isinstance(hour, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:00:00", hour):
+        return False
+    try:
+        datetime.fromisoformat(hour)
+    except ValueError:
+        return False
+    indoor = _finite_number(raw.get("indoor"))
+    outdoor = _finite_number(raw.get("outdoor"))
+    if indoor is None or not -10 <= indoor <= 50 or outdoor is None or not -60 <= outdoor <= 60:
+        return False
+    values = {"indoor": indoor, "outdoor": outdoor}
+    stmt = insert(ThermalSample).values(hour=hour, **values)
+    async with sf() as session:
+        await session.execute(stmt.on_conflict_do_update(index_elements=["hour"], set_=values))
+        await session.commit()
+    return True
+
+
 async def handle_nest_payload(raw: Any, *, sf: async_sessionmaker) -> bool:
     """Validate and store one MQTT message. Invalid payloads are dropped."""
+    if isinstance(raw, dict) and raw.get("type") == "thermal":
+        return await _store_thermal(raw, sf)
     parsed = parse_nest_payload(raw)
     if parsed is None:
         logger.warning("nest heating: invalid payload dropped (expected ISO date and 0-24 hours)")

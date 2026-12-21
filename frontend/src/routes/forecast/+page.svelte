@@ -3,6 +3,7 @@
   import * as echarts from "echarts";
 
   import ForecastFan from "$lib/components/ForecastFan.svelte";
+  import ForecastComparison from "./ForecastComparison.svelte";
   import RunwayChart from "$lib/components/RunwayChart.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
   import { plottedScenarios } from "./forecast";
@@ -24,7 +25,7 @@
 
   type HistoryPoint = { date: string; litres: number };
 
-  // Past usage only: the runway is the one projection the app shows.
+  // Past usage only. Keep the active projection separate from the comparison.
   const FAN_HORIZON_DAYS = 0;
 
   let analysis = $state<AnalysisResult | null>(null);
@@ -262,6 +263,8 @@
         <p class="text-xs text-text-muted">{range}</p>
       {/if}
     </section>
+
+    <ForecastComparison />
 
     <details class="rounded-lg border border-border bg-bg-panel px-4 text-sm">
       <summary class="cursor-pointer py-4 font-medium">How this forecast is calculated</summary>

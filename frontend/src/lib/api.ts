@@ -7,6 +7,7 @@ import type {
   BuyingCalibration,
   BuyingQuote,
   BuyingSummary,
+  ForecastComparison,
   HealthPayload,
   LoginResponse,
   Reading,
@@ -203,6 +204,7 @@ export const api = {
 
   // ----- buying planner --------------------------------------------
   getBuyingSummary: () => request<BuyingSummary>("GET", "/api/buying/summary"),
+  getForecastComparison: () => request<ForecastComparison>("GET", "/api/buying/comparison"),
   getBuyingQuotes: (days = 90) =>
     request<{ items: BuyingQuote[] }>("GET", `/api/buying/quotes?days=${days}`),
   getHeatingHours: (days = 400) =>

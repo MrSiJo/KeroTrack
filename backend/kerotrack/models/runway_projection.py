@@ -22,3 +22,12 @@ class RunwayProjection(Base):
     next_order_by_date: Mapped[str | None] = mapped_column(Text, nullable=True)
     # JSON list of [YYYY-MM-DD, litres] weekly points.
     series_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ForecastPair(Base):
+    """First paired prediction of each local day. Never updated in place."""
+
+    __tablename__ = "forecast_pairs"
+    day: Mapped[str] = mapped_column(Text, primary_key=True)
+    run_at: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot: Mapped[str] = mapped_column(Text, nullable=False)

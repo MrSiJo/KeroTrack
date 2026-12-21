@@ -30,6 +30,7 @@ from kerotrack.models.reading import Reading, trusted_readings_clause
 from kerotrack.models.runway_projection import RunwayProjection
 from kerotrack.notifier.send import send
 from kerotrack.projection.service import NORMAL, persist_projection, project
+from kerotrack.projection.comparison import capture
 from kerotrack.quotes.models import VAT_RATE, QuoteRequest, all_in_ppl
 from kerotrack.quotes.registry import poll, select_providers
 from kerotrack.quotes.store import best_recent, latest_per_supplier, save_index, save_poll
@@ -360,6 +361,13 @@ async def run_buying(
             await publisher.publish_buying(payload)
         except Exception:  # noqa: BLE001
             logger.exception("buying: MQTT publish failed")
+
+    # Comparison failures must never affect pricing, alerts or the display.
+    if bundle is not None:
+        try:
+            await capture(sf, svc, bundle)
+        except Exception:
+            logger.exception("buying: shadow forecast failed")
 
     # 8. Summary from the persisted tables.
     return await build_summary(sf, svc, now=now)

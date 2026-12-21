@@ -563,6 +563,15 @@ def _entries() -> list[SettingDef]:
     # projection ---------------------------------------------------------
     e += [
         SettingDef(
+            "projection.hybrid",
+            "json",
+            "projection",
+            "Forecast comparison",
+            {},
+            "Opt in with installed (YYYY-MM-DD), latitude and longitude. "
+            "Coordinates are sent to Open-Meteo for the comparison only.",
+        ),
+        SettingDef(
             "projection.reserve_l",
             "float",
             "projection",

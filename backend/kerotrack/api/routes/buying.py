@@ -15,6 +15,7 @@ from kerotrack.clock import local_now
 from kerotrack.ingest.nest import load_nest_daily, load_nest_monthly
 from kerotrack.models.price_quote import PriceQuote
 from kerotrack.projection.service import load_hw, run_calibration
+from kerotrack.projection.comparison import comparison
 from kerotrack.quotes.store import history
 
 router = APIRouter(prefix="/api/buying", tags=["buying"])
@@ -31,6 +32,13 @@ async def summary(request: Request) -> dict[str, Any]:
         request.app.state.session_factory,
         request.app.state.settings_service,
         now=local_now(),
+    )
+
+
+@router.get("/comparison")
+async def forecast_comparison(request: Request) -> dict[str, Any]:
+    return await comparison(
+        request.app.state.session_factory, request.app.state.settings_service, local_now().date()
     )
 
 

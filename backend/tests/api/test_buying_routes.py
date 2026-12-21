@@ -56,6 +56,14 @@ def app_client(
     reset_bootstrap_cache()
 
 
+def test_comparison_requires_login(app_client):
+    client, _ = app_client
+    client.cookies.clear()
+    assert client.get("/api/buying/comparison").status_code == 401
+    _login(client)
+    assert client.get("/api/buying/comparison").json()["enabled"] is False
+
+
 def test_unauthenticated_summary_401(app_client) -> None:
     c, _ = app_client
     assert c.get("/api/buying/summary").status_code == 401

@@ -123,6 +123,47 @@ for (const width of [390, 1440]) {
   }
 }
 
+for (const width of [390, 1440]) {
+  test(`forecast comparison at ${width}px`, async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on("pageerror", e => errors.push(e.message));
+    page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+    await page.setViewportSize({ width, height: 900 });
+    await simulate(page, "fresh");
+    const comparison = {
+      enabled: true,
+      latest: { date: "2026-12-21", mode: "weather", reason: "", current_run_out: "2027-02-12", hybrid_run_out: "2027-02-08" },
+      horizons: [7, 30, 90].map(days => ({
+        days, current_l: days * 3, hybrid_l: days * 3.4, count: days === 7 ? 12 : 0,
+        pending: days === 7 ? 7 : 19, excluded: 1,
+        current_mae: days === 7 ? 4.3 : null, hybrid_mae: days === 7 ? 3.2 : null,
+        current_bias: days === 7 ? -3.1 : null, hybrid_bias: days === 7 ? 0.5 : null,
+      })),
+      history: [{ date: "2026-12-10", current_l: 21, hybrid_l: 24, actual_l: 23.2, status: "scored" }],
+    };
+    await page.route("**/api/buying/comparison", route => route.fulfill({ json: comparison }));
+    await page.goto(origin + "/forecast");
+    const panel = page.getByRole("region", { name: "Forecast comparison" });
+    await expect(panel).toContainText("23.8 L");
+    await expect(panel).toContainText("+0.5 L");
+    await panel.getByText("Recent 7-day forecasts").click();
+    await expect(panel).toContainText("23.2 L");
+    await panel.screenshot({ path: info.outputPath("comparison.png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await panel.getByRole("button", { name: "30 days" }).click();
+    await expect(panel).toContainText("102.0 L");
+    await expect(panel).toContainText("No scored forecasts yet");
+    comparison.latest.mode = "fallback";
+    comparison.latest.reason = "Weather unavailable";
+    await page.reload();
+    await expect(panel).toContainText("Weather unavailable");
+    comparison.enabled = false;
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("mobile navigation exposes all routes and logout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await simulate(page, 'fresh');

@@ -148,6 +148,36 @@ export type BuyingScenario = {
 
 export type HeatingModel = "nest" | "hdd";
 
+export type ForecastComparison = {
+  enabled: boolean;
+  latest: {
+    date: string;
+    mode: "weather" | "fallback";
+    reason: string | null;
+    current_run_out: string | null;
+    hybrid_run_out: string | null;
+  } | null;
+  horizons: {
+    days: number;
+    current_l: number;
+    hybrid_l: number;
+    count: number;
+    pending: number;
+    excluded: number;
+    current_mae: number | null;
+    hybrid_mae: number | null;
+    current_bias: number | null;
+    hybrid_bias: number | null;
+  }[];
+  history: {
+    date: string;
+    current_l: number;
+    hybrid_l: number;
+    actual_l: number | null;
+    status: string;
+  }[];
+};
+
 export type BuyingSummary = {
   state: BuyingState;
   updated_at: string | null;

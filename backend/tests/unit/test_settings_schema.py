@@ -85,6 +85,7 @@ EXPECTED_KEYS: list[tuple[str, str, str, object, bool]] = [
     ("buying.warn_days", "int", "buying", 14, False),
     ("buying.lead_time_days", "int", "buying", 14, False),
     ("buying.winter_lead_extra_days", "int", "buying", 7, False),
+    ("projection.hybrid", "json", "projection", {}, False),
     ("projection.reserve_l", "float", "projection", 100.0, False),
     ("projection.active_scenario", "string", "projection", "normal", False),
     ("projection.scenarios", "json", "projection", {
