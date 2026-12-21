@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  targetSaving,
   activeScenario,
   formatDate,
   formatStamp,
@@ -68,6 +69,17 @@ const summary = (o: Partial<BuyingSummary> = {}): BuyingSummary => ({
   hw_l_per_day: 1.5,
   context: { index_percentile_365d: null, best_change_30d: null, spread_today: null },
   ...o,
+});
+
+it("only shows potential savings for the matching, available delivery", () => {
+  const row = q({ total_inc_vat: 320 });
+  const best = { ...row, ppl: 64, total_inc_vat: 320, ppl_effective: 60.95 };
+  const s = summary({ best, quotes: [row], trigger_ppl: 60 });
+  expect(targetSaving(s)).toBe("At your target, 500 L would cost £20.00 less.");
+  expect(targetSaving({ ...s, state: "deadline" })).toBeNull();
+  expect(targetSaving({ ...s, quotes: [q({ litres: 1000 })] })).toBeNull();
+  expect(targetSaving({ ...s, headroom_l: 400 })).toBeNull();
+  expect(targetSaving({ ...s, trigger_ppl: 0 })).toBeNull();
 });
 
 describe("formatDate", () => {

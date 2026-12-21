@@ -303,3 +303,20 @@ export function trendSentence(
       return null;
   }
 }
+
+/** Compare the actual all-in quote with the target for that same volume. */
+export function targetSaving(summary: BuyingSummary): string | null {
+  const { state, best, trigger_ppl: target, headroom_l: room } = summary;
+  if (state !== "wait" || !best || !target || target <= 0 || room == null) return null;
+  const match = summary.quotes.find(q =>
+    q.kind === "quote" && q.ok && !q.urgent && q.supplier === best.supplier &&
+    q.fetched_at === best.fetched_at && q.delivery_label === best.delivery_label &&
+    q.total_inc_vat === best.total_inc_vat
+  );
+  const litres = match?.litres;
+  if (!litres || litres < 0 || litres > room) return null;
+  const difference = best.total_inc_vat - target * litres / 100;
+  return difference >= 0.01
+    ? `At your target, ${litres} L would cost ${formatGBP(difference)} less.`
+    : null;
+}

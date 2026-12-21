@@ -150,3 +150,17 @@ test("dashboard offers decision shortcuts", async ({ page }) => {
     await page.goto(origin);
   }
 });
+
+test("quoted volume and savings match across Home and Buying", async ({ page }, info) => {
+  await simulate(page, "fresh");
+  await page.setViewportSize({ width: 390, height: 850 });
+  for (const route of ["", "buying", "forecast"]) {
+    await page.goto(origin + "/" + route, { waitUntil: "networkidle" });
+    if (route !== "forecast") {
+      await expect(page.getByText("Wait to buy")).toBeVisible();
+      await expect(page.getByText(/500 L would cost £20.00 less/)).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: info.outputPath((route || "home") + ".png") });
+  }
+});

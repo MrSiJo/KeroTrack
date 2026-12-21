@@ -3,6 +3,7 @@
 
   import { priceHistory } from "$lib/buying";
   import { useEchart } from "$lib/charts/echart.svelte";
+  import { theme } from "$lib/stores/theme";
   import type { BuyingQuote } from "$lib/types/api";
 
   type Props = {
@@ -19,14 +20,18 @@
   let hasData = $derived(hist.index.length > 0 || hist.best.length > 0);
 
   function buildOption(): echarts.EChartsOption {
+    const light = $theme === "light";
+    const axis = light ? "#475569" : "#b5c3d6";
+    const local = light ? "#047857" : "#2dd4bf";
+    const target = light ? "#92400e" : "#fbbf24";
     const best: echarts.LineSeriesOption = {
-      name: "Best local price",
+      name: "Local best",
       type: "line",
       showSymbol: true,
       symbolSize: 5,
       data: hist.best,
-      lineStyle: { color: "#2dd4bf", width: 2 },
-      itemStyle: { color: "#2dd4bf" },
+      lineStyle: { color: local, width: 2 },
+      itemStyle: { color: local },
     };
     if (trigger != null) {
       best.markLine = {
@@ -35,22 +40,27 @@
         data: [
           {
             yAxis: trigger,
-            label: { formatter: `Trigger ${trigger.toFixed(1)}p`, position: "insideEndTop" },
-            lineStyle: { color: "#f59e0b", type: "dashed" },
+            label: { formatter: `Target ${trigger.toFixed(1)}p`, position: "insideEndTop", color: target },
+            lineStyle: { color: target, type: "dashed" },
           },
         ],
       };
     }
     return {
       animation: false,
-      tooltip: { trigger: "axis" },
-      legend: { top: 4, right: 12 },
-      grid: { top: 40, right: 24, bottom: 36, left: 56 },
-      xAxis: { type: "time" },
-      yAxis: { type: "value", name: "Pence per litre (inc VAT)", scale: true },
+      tooltip: { trigger: "axis", confine: true },
+      legend: { type: "scroll", top: 4, left: "center", itemWidth: 16, textStyle: { color: axis } },
+      grid: { top: 48, right: 12, bottom: 36, left: 48 },
+      xAxis: { type: "time", axisLabel: { hideOverlap: true, color: axis } },
+      yAxis: {
+        type: "value", scale: true, axisLabel: { color: axis },
+        splitLine: { lineStyle: { color: light ? "#e2e8f0" : "#334155" } },
+        min: ({ min }) => Math.min(trigger ?? min, min) - 0.5,
+        max: ({ max }) => Math.max(trigger ?? max, max) + 0.5,
+      },
       series: [
         {
-          name: "National index",
+          name: "National",
           type: "line",
           // The index is polled less often than quotes; with few points a
           // bare line can vanish, so draw its symbols.

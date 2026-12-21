@@ -5,6 +5,7 @@
   import ForecastFan from "$lib/components/ForecastFan.svelte";
   import RunwayChart from "$lib/components/RunwayChart.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
+  import { plottedScenarios } from "./forecast";
   import { api } from "$lib/api";
   import { daysUntil, fixed, isoToday, relativeDays } from "$lib/buying";
   import { KEROTRACK_DARK_THEME } from "$lib/charts/theme";
@@ -211,55 +212,42 @@
   let runOut = $derived(scenario?.run_out ?? null);
   let range = $derived(scenarioRangeText(summary?.scenarios));
   let heating = $derived(heatingStat(summary));
+  let lines = $derived(plottedScenarios(summary?.scenarios ?? {}, summary?.active_scenario ?? null));
   let reserve = $derived(settingNumber($settings.items, "projection.reserve_l", 100));
 </script>
 
 <div class="space-y-6">
   <div>
-    <h1 class="text-lg font-semibold">Usage and runway</h1>
-    <p class="text-xs text-text-muted">
-      When to order and when the tank reaches its reserve, from the runway
-      projection, plus your past usage and the share of heating and hot water.
-    </p>
+    <h1 class="text-lg font-semibold">Oil forecast</h1>
+    <a href="/buying" class="text-sm underline underline-offset-4">Compare prices</a>
   </div>
 
   {#if loading && !summary && !analysis}
     <p class="text-xs text-text-muted">Loading forecast...</p>
   {:else}
-    <section class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section class="grid gap-3 sm:grid-cols-2">
       <StatCard
         label="Order by"
         value={formatDate(orderBy)}
-        sub={orderBy ? relativeDays(daysUntil(orderBy, today)) : "No runway yet"}
+        sub={orderBy ? relativeDays(daysUntil(orderBy, today)) : "No date projected"}
       />
       <StatCard
         label="Reserve reached"
         value={formatDate(runOut)}
         sub={runOut
           ? `${relativeDays(daysUntil(runOut, today))}, at ${reserve} L`
-          : "No runway yet"}
-      />
-      <StatCard
-        label="Hot water"
-        value={fixed(summary?.hw_l_per_day, 1)}
-        unit="L/day"
-      />
-      <StatCard
-        label={heating.label}
-        value={heating.value}
-        unit={heating.unit}
-        sub={heating.sub}
+          : "No date projected"}
       />
     </section>
 
     <section class="space-y-2">
-      <h2 class="text-sm font-semibold">Tank runway</h2>
+      <h2 class="text-sm font-semibold">Projected tank level</h2>
       <div class="rounded-lg border border-border bg-bg-panel p-3">
         {#if summary}
-          <RunwayChart scenarios={summary.scenarios} {reserve} />
+          <RunwayChart scenarios={lines} active={summary.active_scenario ?? "normal"} {reserve} />
         {:else}
           <p class="text-xs text-text-subtle">
-            Runway unavailable{summaryError ? `: ${summaryError}` : ""}.
+            Forecast unavailable{summaryError ? `: ${summaryError}` : ""}.
           </p>
         {/if}
       </div>
@@ -268,18 +256,32 @@
       {/if}
     </section>
 
+    <details class="rounded-lg border border-border bg-bg-panel px-4 text-sm">
+      <summary class="cursor-pointer py-4 font-medium">How this forecast is calculated</summary>
+      <p class="mb-4 max-w-prose text-text-muted">The forecast subtracts heating and hot water use from the tank level. Order by the suggested date to allow time for delivery before you reach the {reserve} L reserve. The tank still holds fuel at that point.</p>
+      {#if summary}
+        {#if summary.heating_model !== "nest"}
+          <p class="mb-4 text-text-muted">Colder days have more heating degree days, so the forecast allows more oil for heating.</p>
+        {/if}
+        <div class="mb-4 grid gap-3 sm:grid-cols-2">
+          <StatCard label="Hot water" value={fixed(summary.hw_l_per_day, 1)} unit="L/day" />
+          <StatCard label={heating.label} value={heating.value} unit={heating.unit} sub={heating.sub} />
+        </div>
+      {/if}
+    </details>
+
     <section class="space-y-2">
-      <div class="flex items-baseline justify-between">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-sm font-semibold">Past usage</h2>
-        <span class="text-[11px] text-text-subtle font-mono">
+        <span class="text-sm text-text-subtle font-mono">
           {consumptionStats.mean > 0 ? `avg ${consumptionStats.mean.toFixed(2)} L/day · ` : ""}{history.length} readings
         </span>
       </div>
-      <p class="text-[11px] text-text-subtle">
+      <p class="text-sm text-text-subtle">
         Daily tank level over the last year. The dotted line is the estimated
         real level: it follows the sensor where the sensor is reliable, and
         your expected use (hot water plus Nest heating hours) where the sensor
-        glitches or sticks. See the runway above for order and reserve dates.
+        glitches or sticks.
       </p>
       <div class="rounded-lg border border-border bg-bg-panel p-3">
         <ForecastFan
@@ -298,14 +300,14 @@
     {/if}
     {#if analysis}
     <section class="space-y-2">
-      <div class="flex items-baseline justify-between">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-sm font-semibold">Heating vs hot water share</h2>
-        <span class="text-[11px] text-text-subtle font-mono">
+        <span class="text-sm text-text-subtle font-mono">
           latest analysis {analysis.latest_analysis_date ? formatStamp(analysis.latest_analysis_date) : "n/a"}
         </span>
       </div>
       {#if (analysis.estimated_daily_heating_consumption_l ?? 0) === 0 && (analysis.estimated_daily_hot_water_consumption_l ?? 0) > 0}
-        <p class="text-[11px] text-text-subtle">
+        <p class="text-sm text-text-subtle">
           No heating degree days today, so the boiler is estimated to be on hot water only.
         </p>
       {/if}

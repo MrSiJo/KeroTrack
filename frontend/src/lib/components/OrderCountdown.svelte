@@ -6,6 +6,8 @@
   import {
     activeScenario,
     formatDate,
+    formatStamp,
+    targetSaving,
     formatShortDate,
     scenarioRangeText,
     settingNumber,
@@ -72,27 +74,27 @@
 </script>
 
 {#snippet body(d: BuyingSummary)}
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <div class="font-mono text-base font-semibold uppercase tracking-wide text-text md:text-lg">
-      {#if orderBy}
-        Order by {formatDate(orderBy)}
-        <span class="text-text-muted">·</span>
-        <span class="normal-case">{daysText(days)}</span>
-      {:else}
-        No order by date yet
-      {/if}
-    </div>
-    <span
-      class={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${stateToneClass(d.state)}`}
-    >
-      {stateLabel(d.state)}
-    </span>
+  {@const saving = targetSaving(d)}
+  <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+    <h2 class="text-2xl font-semibold tracking-tight" class:text-brand-blue-2={d.state === "wait"}>
+      {d.state === "wait" ? "Wait to buy" : d.state === "unknown" ? "Waiting for prices" : stateLabel(d.state)}
+    </h2>
+    {#if orderBy}
+      <p class="text-sm font-semibold text-text sm:text-base">
+        Order by {formatDate(orderBy)} · {daysText(days)}
+      </p>
+    {/if}
   </div>
-
-  <p class="mt-1 text-sm text-text-muted">{sentence}</p>
+  <p class="mt-2 text-sm text-text">{sentence} {saving ?? ""}</p>
+  {#if d.best || linkToBuying}
+    <div class="mt-2 flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-text-muted">
+      {#if d.best}<span>Quote checked {formatStamp(d.best.fetched_at)}</span>{/if}
+      {#if linkToBuying}<span class="font-medium text-brand-blue-2">Compare suppliers →</span>{/if}
+    </div>
+  {/if}
 
   {#if geo}
-    <div class="mt-6 mb-6 px-1">
+    <div class="mt-8 mb-6 px-1">
       <div class="relative h-2 rounded-full bg-bg-elev">
         {#if geo.orderPct !== null}
           <div
@@ -105,8 +107,8 @@
             style="left: {geo.orderPct}%;"
           ></div>
           <div
-            class="absolute -top-5 -translate-x-1/2 whitespace-nowrap text-[10px] text-text"
-            style="left: clamp(2.5rem, {geo.orderPct}%, calc(100% - 2.5rem));"
+            class="absolute -top-5 -translate-x-1/2 whitespace-nowrap text-xs text-text"
+            style="left: clamp(3.3rem, {geo.orderPct}%, calc(100% - 3.3rem));"
           >
             Order by {formatShortDate(orderBy)}
           </div>
@@ -117,18 +119,20 @@
             style="left: {geo.runOutPct}%;"
           ></div>
           <div
-            class="absolute top-3 -translate-x-1/2 whitespace-nowrap text-[10px] text-brand-red"
-            style="left: clamp(2.5rem, {geo.runOutPct}%, calc(100% - 2.5rem));"
+            class="absolute top-3 -translate-x-1/2 whitespace-nowrap text-xs text-brand-red"
+            style="left: clamp(3.3rem, {geo.runOutPct}%, calc(100% - 3.3rem));"
           >
             Reserve {formatShortDate(runOut)}
           </div>
         {/if}
-        <div class="absolute left-0 top-3 text-[10px] text-text-subtle">Today</div>
+        {#if geo.runOutPct == null || geo.runOutPct > 40}
+          <div class="absolute left-0 top-3 text-xs text-text-subtle">Today</div>
+        {/if}
       </div>
     </div>
   {/if}
 
-  {#if range}
+  {#if range && !linkToBuying}
     <p class="text-xs text-text-subtle">{range}</p>
   {/if}
 {/snippet}
@@ -140,12 +144,12 @@
 {:else if linkToBuying}
   <a
     href="/buying"
-    class={`block rounded-lg border-2 bg-bg-panel p-4 transition hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 focus-visible:ring-offset-bg-page ${stateToneClass(data?.state)}`}
+    class={`block rounded-xl border bg-bg-panel p-4 sm:p-5 transition hover:ring-1 hover:ring-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 focus-visible:ring-offset-bg-page ${stateToneClass(data?.state)}`}
   >
     {#if data}{@render body(data)}{:else}<span class="text-sm text-text-muted">Loading order countdown...</span>{/if}
   </a>
 {:else}
-  <section class={`rounded-lg border-2 bg-bg-panel p-4 ${stateToneClass(data?.state)}`}>
+  <section class={`rounded-xl border bg-bg-panel p-4 sm:p-5 ${stateToneClass(data?.state)}`}>
     {#if data}{@render body(data)}{:else}<span class="text-sm text-text-muted">Loading order countdown...</span>{/if}
   </section>
 {/if}
