@@ -164,3 +164,23 @@ test("quoted volume and savings match across Home and Buying", async ({ page }, 
     await page.screenshot({ path: info.outputPath((route || "home") + ".png") });
   }
 });
+
+test("history filters, chart ranges and cost guidance fit on mobile", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  await simulate(page, "fresh");
+  for (const route of ["records", "trends", "costs"]) {
+    await page.goto(origin + "/" + route, { waitUntil: "networkidle" });
+    if (route === "records") {
+      await page.getByRole("button", { name: "7 days" }).click();
+      await page.locator("summary").filter({ hasText: "Filters" }).click();
+      await expect(page.getByText("From", {exact: true})).toBeVisible();
+    } else if (route === "trends") {
+      await page.getByRole("radio", { name: "7d" }).click();
+      await expect(page.getByText("7 days", {exact: true})).toBeVisible();
+    } else {
+      await expect(page.getByText("Check your refill history")).toBeVisible();
+    }
+    await page.screenshot({ path: info.outputPath(route + ".png") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+});

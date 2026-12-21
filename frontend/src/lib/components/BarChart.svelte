@@ -1,6 +1,8 @@
 <script lang="ts">
   import type * as echarts from "echarts";
 
+  import { theme } from "$lib/stores/theme";
+  import { barValue, chartDate, chartStyle } from "./trendChart";
   import { useEchart } from "$lib/charts/echart.svelte";
 
   type Bar = { x: string | number; y: number; anomaly?: boolean };
@@ -15,40 +17,31 @@
 
   let el: HTMLDivElement | null = $state(null);
 
-  const COLOR_NORMAL = "#3b82f6";
-  const COLOR_ANOMALY = "#f59e0b";
-
   function buildOption(): echarts.EChartsOption {
+    const style = chartStyle($theme);
     const xs = data.map((d) => d.x);
     const series = data.map((d) => ({
       value: Number(d.y) || 0,
       itemStyle: {
-        color: d.anomaly ? COLOR_ANOMALY : COLOR_NORMAL,
+        color: d.anomaly ? style.amber : style.blue,
       },
     }));
 
     return {
       animation: false,
       tooltip: {
+        ...style.tooltip,
         trigger: "axis",
         axisPointer: { type: "shadow" },
-        valueFormatter: (val: unknown) =>
-          typeof val === "number" ? `${val.toFixed(2)} L` : String(val ?? "—"),
+        valueFormatter: (val: unknown) => barValue(val, yLabel),
       },
-      grid: { top: 16, right: 24, bottom: 36, left: 56 },
+      grid: { top: 36, right: 24, bottom: 36, left: 56 },
       xAxis: {
         type: "category",
         data: xs as (string | number)[],
-        axisLabel: {
-          hideOverlap: true,
-          formatter: (val: string | number) => {
-            const s = String(val);
-            if (s.length >= 10) return s.slice(5, 10);
-            return s;
-          },
-        },
+        axisLabel: { ...style.axis.axisLabel, formatter: chartDate },
       },
-      yAxis: { type: "value", name: yLabel, scale: false },
+      yAxis: { ...style.axis, type: "value", name: yLabel, scale: false },
       series: [
         {
           type: "bar",

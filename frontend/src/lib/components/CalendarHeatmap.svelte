@@ -1,6 +1,8 @@
 <script lang="ts">
   import type * as echarts from "echarts";
 
+  import { theme } from "$lib/stores/theme";
+  import { chartStyle } from "./trendChart";
   import { useEchart } from "$lib/charts/echart.svelte";
 
   type Cell = { date: string; value: number };
@@ -16,6 +18,7 @@
   let el: HTMLDivElement | null = $state(null);
 
   function buildOption(): echarts.EChartsOption {
+    const style = chartStyle($theme);
     const cells: [string, number][] = data
       .filter((d) => d && d.date && Number.isFinite(d.value))
       .map((d) => [d.date.slice(0, 10), Number(d.value)]);
@@ -26,29 +29,27 @@
     return {
       animation: false,
       tooltip: {
+        ...style.tooltip,
         trigger: "item",
         formatter: (params: unknown) => {
           const p = params as { value?: [string, number] };
           if (!p.value) return "";
           const [date, value] = p.value;
-          return `${date}<br/>${value.toFixed(2)} L`;
+          return `${date}\n${value.toFixed(2)} L`;
         },
       },
       visualMap: {
-        type: "piecewise",
+        type: "continuous",
         min: 0,
         max: maxV,
         orient: "horizontal",
         left: "center",
         bottom: 0,
-        textStyle: { color: "#94a3b8" },
-        pieces: [
-          { min: 0, max: maxV * 0.2, color: "#0d9488", label: "low" },
-          { min: maxV * 0.2, max: maxV * 0.4, color: "#2dd4bf" },
-          { min: maxV * 0.4, max: maxV * 0.6, color: "#fbbf24" },
-          { min: maxV * 0.6, max: maxV * 0.8, color: "#f59e0b" },
-          { min: maxV * 0.8, color: "#ef4444", label: "high" },
-        ],
+        text: [`${maxV.toFixed(1)} L`, "0 L"],
+        textStyle: { color: style.text },
+        itemHeight: 130,
+        itemWidth: 12,
+        inRange: { color: ["#0d9488", "#2dd4bf", "#fbbf24", "#f59e0b", "#ef4444"] },
       },
       calendar: {
         top: 24,
@@ -58,13 +59,13 @@
         range: String(year),
         itemStyle: {
           color: "transparent",
-          borderColor: "#1e293b",
+          borderColor: style.grid,
           borderWidth: 1,
         },
         splitLine: { show: false },
         yearLabel: { show: false },
-        monthLabel: { color: "#94a3b8", fontSize: 10 },
-        dayLabel: { color: "#94a3b8", fontSize: 10, firstDay: 1 },
+        monthLabel: { nameMap: Array.from("JFMAMJJASOND"), color: style.text, fontSize: 12 },
+        dayLabel: { color: style.text, fontSize: 12, firstDay: 1 },
       },
       series: [
         {

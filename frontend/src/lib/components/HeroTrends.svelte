@@ -3,30 +3,25 @@
   import * as echarts from "echarts";
   import HeroShell from "$lib/components/HeroShell.svelte";
   import { KEROTRACK_DARK_THEME } from "$lib/charts/theme";
+  import { netUse, trusted } from "$lib/consumption";
+  import { theme } from "$lib/stores/theme";
   import { api } from "$lib/api";
   import type { Reading } from "$lib/types/api";
 
-  type Props = { size: "tile" | "full" };
-  let { size }: Props = $props();
+  type Props = { size: "tile" | "full"; samples?: Reading[]; days?: number };
+  let { size, samples, days = 30 }: Props = $props();
 
   let chartEl = $state<HTMLDivElement | null>(null);
   let chart: echarts.ECharts | null = null;
-  let readings = $state<Reading[]>([]);
-  let consumedL = $derived(() => {
-    if (readings.length < 2) return null;
-    const first = readings[0]?.litres_remaining;
-    const last = readings[readings.length - 1]?.litres_remaining;
-    if (first == null || last == null) return null;
-    return Math.round(first - last);
-  });
-  let refills = $derived(() =>
-    readings.filter((r) => r.refill_detected === "y").length,
-  );
-  let avgLDay = $derived(() => {
-    const c = consumedL();
-    if (c == null || c <= 0) return null;
-    return c / 30;
-  });
+  let fetched = $state<Reading[]>([]);
+  let readings = $derived(samples ?? fetched);
+  let consumed = $derived(netUse(readings));
+  let refills = $derived(readings.filter(r => r.refill_detected === "y").length);
+  let elapsed = $derived(readings.length > 1
+    ? (Date.parse(readings[readings.length - 1].date.replace(" ", "T")) -
+       Date.parse(readings[0].date.replace(" ", "T"))) / 86400000
+    : 0);
+  let average = $derived(consumed != null && elapsed >= 1 ? (consumed / elapsed).toFixed(1) : null);
 
   function isoDaysAgo(days: number): string {
     const d = new Date();
@@ -35,15 +30,16 @@
   }
 
   onMount(async () => {
+    if (samples !== undefined) return;
     try {
       const resp = await api.readings({
         since: `${isoDaysAgo(30)} 00:00:00`,
         order: "asc",
-        limit: 2000,
+        limit: 25000,
       });
-      readings = resp.items ?? [];
+      fetched = resp.items.filter(trusted);
     } catch {
-      readings = [];
+      fetched = [];
     }
   });
 
@@ -63,7 +59,7 @@
           type: "line",
           showSymbol: false,
           smooth: true,
-          lineStyle: { color: "#2dd4bf", width: 1.5 },
+          lineStyle: { color: $theme === "light" ? "#0f766e" : "#2dd4bf", width: 1.5 },
           areaStyle: {
             color: {
               type: "linear",
@@ -87,16 +83,23 @@
         },
       ],
     });
+    const observer = new ResizeObserver(() => chart?.resize());
+    observer.observe(chartEl);
+    return () => {
+      observer.disconnect();
+      chart?.dispose();
+      chart = null;
+    };
   });
 </script>
 
 <HeroShell
   {size}
   accent="teal"
-  label="Trends"
-  range="30 days"
-  headline={consumedL() != null ? `${consumedL()! >= 0 ? "−" : "+"}${Math.abs(consumedL()!)} L` : "—"}
-  sub={`${refills()} refill${refills() === 1 ? "" : "s"} · ${avgLDay() != null ? avgLDay()!.toFixed(1) : "—"} L/d avg`}
+  label="Oil consumption"
+  range={`${days} days`}
+  headline={consumed == null ? "Waiting for readings" : `${Math.round(consumed)} L used`}
+  sub={`${refills} refill${refills === 1 ? "" : "s"}${average ? " · " + average + " L/day" : ""} · Tank level over time`}
   href="/trends"
 >
   <div bind:this={chartEl} class={size === "tile" ? "h-16 w-full" : "h-[100px] w-full"}></div>

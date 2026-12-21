@@ -27,9 +27,9 @@
 <div
   class={`rounded-lg border border-border bg-bg-panel ${compact ? "px-3 py-2" : "px-4 py-3"}`}
 >
-  <div class="text-[10px] uppercase tracking-wide text-text-label">{label}</div>
-  <div class="mt-0.5 flex items-baseline gap-1">
-    <span class={`font-mono ${compact ? "text-xl" : "text-2xl"} font-semibold ${toneClass[tone]}`}>
+  <div class="text-xs font-medium text-text-label sm:text-sm">{label}</div>
+  <div class="mt-1 flex flex-wrap items-baseline gap-1">
+    <span class={`min-w-0 [overflow-wrap:anywhere] ${compact ? "text-lg" : "text-xl sm:text-2xl"} font-semibold ${toneClass[tone]}`}>
       {value}
     </span>
     {#if unit}<span class="text-xs text-text-muted">{unit}</span>{/if}

@@ -6,6 +6,7 @@
   import HeroTrends from "$lib/components/HeroTrends.svelte";
   import LineChart from "$lib/components/LineChart.svelte";
   import ScatterChart from "$lib/components/ScatterChart.svelte";
+  import { trusted, dailyUse } from "$lib/consumption";
   import { api } from "$lib/api";
   import type { Reading } from "$lib/types/api";
 
@@ -44,15 +45,16 @@
       const resp = await api.readings({
         since,
         order: "asc",
-        limit: Math.min(days * 50 + 200, 10000),
+        limit: 25000,
       });
-      readings = resp.items ?? [];
+      if (days === selectedDays) readings = resp.items.filter(trusted);
     } catch (e) {
+      if (days !== selectedDays) return;
       const msg = e instanceof Error ? e.message : String(e);
       error = msg;
       readings = [];
     } finally {
-      loading = false;
+      if (days === selectedDays) loading = false;
     }
   }
 
@@ -60,16 +62,8 @@
     yearLoading = true;
     try {
       const since = `${isoDaysAgo(365)} 00:00:00`;
-      // Fetch most-recent-first so a capped limit always returns the
-      // tail of the year rather than the beginning. The heatmap and
-      // other year-wide series tolerate any input order; they bucket
-      // by date.
-      const resp = await api.readings({
-        since,
-        order: "desc",
-        limit: 10000,
-      });
-      yearReadings = resp.items ?? [];
+      const resp = await api.readings({ since, order: "desc", limit: 25000 });
+      yearReadings = resp.items.filter(trusted).reverse();
     } catch {
       yearReadings = [];
     } finally {
@@ -99,40 +93,11 @@
     })),
   );
 
-  // Daily consumption: first-minus-last of litres_remaining per
-  // calendar day. Summing `litres_used_since_last` over per-30-min
-  // broadcasts is wrong — it counts every blip of sensor jitter as
-  // consumption (e.g. 50 L/day on a tank that drops 5 L/day net).
-  // Negative values (refill days) clamp to zero.
   let dailyConsumption = $derived.by(() => {
-    type DayBucket = { first: number | null; last: number | null };
-    const buckets = new Map<string, DayBucket>();
-    for (const r of readings) {
-      const litres = r.litres_remaining;
-      if (litres == null || !Number.isFinite(litres)) continue;
-      const k = dayKey(r.date);
-      const b = buckets.get(k) ?? { first: null, last: null };
-      if (b.first === null) b.first = litres;
-      b.last = litres;
-      buckets.set(k, b);
-    }
-    const entries = Array.from(buckets.entries())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([date, b]) => {
-        const used =
-          b.first !== null && b.last !== null ? b.first - b.last : 0;
-        // Clamp negative (refill days). Tiny positives < 0.05L are noise.
-        const y = used > 0.05 ? used : 0;
-        return [date, y] as const;
-      });
-    const values = entries.map(([, v]) => v).filter((v) => v > 0);
-    const mean =
-      values.length > 0 ? values.reduce((s, v) => s + v, 0) / values.length : 0;
-    const threshold = mean * 1.5;
-    return entries.map(([date, value]) => ({
-      x: date,
-      y: Number(value.toFixed(2)),
-      anomaly: mean > 0 && value > threshold,
+    const entries = dailyUse(readings);
+    const mean = entries.reduce((sum, item) => sum + item.value, 0) / (entries.length || 1);
+    return entries.map(({ date, value }) => ({
+      x: date, y: value, anomaly: value > mean * 1.5,
     }));
   });
 
@@ -160,38 +125,17 @@
     return points;
   });
 
-  // Year heatmap data: daily consumption from full year window.
-  // Same first-minus-last-per-day approach as the bar chart.
-  let yearDaily = $derived.by(() => {
-    type DayBucket = { first: number | null; last: number | null };
-    const buckets = new Map<string, DayBucket>();
-    for (const r of yearReadings) {
-      const litres = r.litres_remaining;
-      if (litres == null || !Number.isFinite(litres)) continue;
-      const k = dayKey(r.date);
-      const b = buckets.get(k) ?? { first: null, last: null };
-      if (b.first === null) b.first = litres;
-      b.last = litres;
-      buckets.set(k, b);
-    }
-    return Array.from(buckets.entries()).map(([date, b]) => {
-      const used =
-        b.first !== null && b.last !== null ? b.first - b.last : 0;
-      return { date, value: Number((used > 0.05 ? used : 0).toFixed(2)) };
-    });
-  });
-
+  let yearDaily = $derived(dailyUse(yearReadings));
   let currentYear = $derived(new Date().getUTCFullYear());
 </script>
 
-<div class="space-y-6">
-  <HeroTrends size="full" />
+<div class="min-w-0 space-y-6">
 
   <header class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-lg font-semibold">Trends</h1>
       <p class="text-xs text-text-muted">
-        Level, daily use, weather correlation and a year-at-a-glance heatmap.
+        Daily use excludes deliveries and readings flagged as sensor noise.
       </p>
     </div>
 
@@ -226,9 +170,11 @@
     </div>
   {/if}
 
+  {#if !loading && !error}<HeroTrends size="full" samples={readings} days={selectedDays} />{/if}
+
   <!-- 1. Level + temperature -->
   <section class="rounded-lg border border-border bg-bg-panel p-4">
-    <div class="mb-2 flex items-center justify-between">
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
       <h2 class="text-sm font-semibold">Level + temperature</h2>
       <span class="text-[11px] text-text-subtle">
         {readings.length} samples · last {selectedDays} days
@@ -252,10 +198,10 @@
 
   <!-- 2. Daily consumption -->
   <section class="rounded-lg border border-border bg-bg-panel p-4">
-    <div class="mb-2 flex items-center justify-between">
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
       <h2 class="text-sm font-semibold">Daily consumption</h2>
       <span class="text-[11px] text-text-subtle">
-        amber bars exceed 1.5× period mean
+        Amber means over 1.5× average use
       </span>
     </div>
     {#if loading}
@@ -269,11 +215,11 @@
     {/if}
   </section>
 
-  <!-- 3. HDD vs consumption -->
+  <!-- 3. Cold weather and oil use -->
   <section class="rounded-lg border border-border bg-bg-panel p-4">
-    <div class="mb-2 flex items-center justify-between">
-      <h2 class="text-sm font-semibold">HDD vs consumption</h2>
-      <span class="text-[11px] text-text-subtle">least-squares fit</span>
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+      <h2 class="text-sm font-semibold">Cold weather and oil use</h2>
+      <span class="text-[11px] text-text-subtle">More heating degree days mean colder weather</span>
     </div>
     {#if loading}
       <div
@@ -293,7 +239,7 @@
 
   <!-- 4. Calendar heatmap (always 365d window regardless of picker) -->
   <section class="rounded-lg border border-border bg-bg-panel p-4">
-    <div class="mb-2 flex items-center justify-between">
+    <div class="mb-2 flex flex-wrap items-baseline justify-between gap-2">
       <h2 class="text-sm font-semibold">Calendar heatmap</h2>
       <span class="text-[11px] text-text-subtle">
         daily consumption · {currentYear}

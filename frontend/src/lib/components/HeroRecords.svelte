@@ -8,6 +8,7 @@
   type Props = { size: "tile" | "full" };
   let { size }: Props = $props();
 
+  let failed = $state(false);
   let readings = $state<Reading[]>([]);
 
   function isoDaysAgo(days: number): string {
@@ -21,11 +22,15 @@
       const resp = await api.readings({
         since: `${isoDaysAgo(30)} 00:00:00`,
         order: "asc",
-        limit: 2000,
+        limit: 25000,
       });
-      readings = resp.items ?? [];
+      readings = (resp.items ?? []).map(row => ({
+        ...row,
+        date: row.date.replace(/Z$/, ""),
+        anomaly_detected: row.leak_detected === "y" || row.raw_flags?.includes("noise_suppressed") ? "y" : "n",
+      }));
     } catch {
-      readings = [];
+      failed = true;
     }
   });
 
@@ -47,18 +52,18 @@
 <HeroShell
   {size}
   accent="slate"
-  label="Records"
+  label="Sensor activity"
   range="30d"
-  headline={`${totalReadings} readings · ${refillCount} refill${refillCount === 1 ? "" : "s"}`}
-  sub="green = refill · amber = anomaly · blue = normal"
+  headline={failed ? "Activity unavailable" : `${totalReadings} readings · ${refillCount} refill${refillCount === 1 ? "" : "s"}`}
+  sub={failed ? "Try reloading this page." : "Green refill · Amber alert or noise · Blue routine reading"}
   href="/records"
 >
-  <div class={`relative w-full ${size === "tile" ? "h-[34px]" : "h-[100px]"}`}>
+  <div class={`relative w-full ${size === "tile" ? "h-[34px]" : "h-[30px]"}`}>
     <div class="absolute left-0 right-0 top-1/2 h-px bg-border-strong"></div>
     {#each events as e}
       {@const sz = e.kind === "normal" ? dotSize[size].normal : dotSize[size].special}
       <div
-        class="absolute rounded-full"
+        class="absolute rounded-full" class:z-10={e.kind !== "normal"} title={`${e.date} · ${e.kind}`}
         style={`left: calc(${e.position * 100}% - ${sz / 2}px); top: calc(50% - ${sz / 2}px); width: ${sz}px; height: ${sz}px; background:${colours[e.kind]};`}
       ></div>
     {/each}

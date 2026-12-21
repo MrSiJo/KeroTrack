@@ -1,6 +1,8 @@
 <script lang="ts">
   import type * as echarts from "echarts";
 
+  import { theme } from "$lib/stores/theme";
+  import { chartStyle } from "./trendChart";
   import { useEchart } from "$lib/charts/echart.svelte";
 
   type Point = { x: number; y: number };
@@ -68,6 +70,7 @@
   }
 
   function buildOption(): echarts.EChartsOption {
+    const style = chartStyle($theme);
     const reg = regress(points);
     const seriesData = points.map((p) => [p.x, p.y]);
 
@@ -77,7 +80,7 @@
         type: "scatter",
         data: seriesData,
         symbolSize: 8,
-        itemStyle: { color: "#60a5fa", opacity: 0.75 },
+        itemStyle: { color: style.blue, opacity: 0.75 },
       },
     ];
 
@@ -96,7 +99,7 @@
           [x1, y1],
         ],
         showSymbol: false,
-        lineStyle: { color: "#f59e0b", width: 2, type: "dashed" },
+        lineStyle: { color: style.amber, width: 2, type: "dashed" },
         tooltip: { show: false },
         z: 5,
       });
@@ -104,10 +107,10 @@
       (graphic as object[]).push({
         type: "text",
         right: 16,
-        top: 12,
+        top: 4,
         style: {
-          text: `R² = ${reg.r2.toFixed(3)}\nslope = ${reg.slope.toFixed(3)}`,
-          fill: "#94a3b8",
+          text: `R² = ${reg.r2.toFixed(3)}   Slope = ${reg.slope.toFixed(3)}`,
+          fill: style.text,
           font: "12px JetBrains Mono, monospace",
         },
       });
@@ -116,16 +119,18 @@
     return {
       animation: false,
       tooltip: {
+        ...style.tooltip,
         trigger: "item",
         formatter: (params: unknown) => {
           const p = params as { value?: [number, number]; seriesName?: string };
           if (!p.value) return "";
           const [x, y] = p.value;
-          return `${xLabel}: ${x.toFixed(2)}<br/>${yLabel}: ${y.toFixed(2)}`;
+          return `${xLabel}: ${x.toFixed(2)}\n${yLabel}: ${y.toFixed(2)}`;
         },
       },
-      grid: { top: 24, right: 24, bottom: 44, left: 56 },
+      grid: { top: 64, right: 24, bottom: 44, left: 56 },
       xAxis: {
+        ...style.axis,
         type: "value",
         name: xLabel,
         nameLocation: "middle",
@@ -133,6 +138,7 @@
         scale: true,
       },
       yAxis: {
+        ...style.axis,
         type: "value",
         name: yLabel,
         scale: true,
