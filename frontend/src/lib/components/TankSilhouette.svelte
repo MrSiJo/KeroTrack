@@ -1,6 +1,7 @@
 <script lang="ts">
   type Props = {
-    percentage: number;
+    percentage: number | null;
+    lowThreshold: number;
     litres?: number | null;
     capacity?: number | null;
     bars?: number | null;
@@ -9,6 +10,7 @@
   };
   let {
     percentage,
+    lowThreshold,
     litres = null,
     capacity = null,
     bars = null,
@@ -18,18 +20,18 @@
 
   // Tank shape — proportions match real-world dimensions.
   const w = 280;
-  const h = Math.round((heightCm / lengthCm) * w);
+  let h = $derived(Math.round(Math.min(1.1, Math.max(0.45, heightCm / lengthCm)) * w));
   const pad = 8;
   const innerW = w - pad * 2;
-  const innerH = h - pad * 2;
+  let innerH = $derived(h - pad * 2);
 
-  let pct = $derived(Math.max(0, Math.min(100, percentage)));
+  let pct = $derived(Math.max(0, Math.min(100, percentage ?? 0)));
   let fillH = $derived((innerH * pct) / 100);
   let fillY = $derived(pad + (innerH - fillH));
 
   // Tone the fill amber/red as the level drops, per ADR-0004 semantic colour rule.
   let tone = $derived(
-    pct <= 15 ? "red" : pct <= 25 ? "amber" : "blue",
+    pct <= lowThreshold / 2 ? "red" : pct <= lowThreshold ? "amber" : "blue",
   );
   const fillStops: Record<string, [string, string]> = {
     blue: ["#3b82f6", "#1e3a8a"],
@@ -37,26 +39,14 @@
     red: ["#ef4444", "#7f1d1d"],
   };
 
-  // 10-bar gauge per mockup. Use sensor's bars_remaining if supplied, else
-  // derive from percentage with the same thresholds the backend uses.
-  const BAR_THRESHOLDS = [5, 15, 25, 35, 45, 55, 65, 75, 85, 95];
-  let computedBars = $derived(
-    bars ??
-      (() => {
-        for (let i = 0; i < BAR_THRESHOLDS.length; i++) {
-          if (pct <= BAR_THRESHOLDS[i]) return Math.max(1, i);
-        }
-        return 10;
-      })(),
-  );
 </script>
 
-<div class="flex items-stretch gap-4">
+<div class="flex min-w-0 items-stretch gap-3">
   <svg
     viewBox={`0 0 ${w} ${h}`}
-    class="block flex-1"
+    class="block min-w-0 flex-1"
     role="img"
-    aria-label={`Tank ${pct.toFixed(0)}% full`}
+    aria-label={percentage == null ? "Tank level unavailable" : `Tank ${pct.toFixed(0)}% full${litres == null ? "" : `, ${Math.round(litres)} litres remaining`}`}
     preserveAspectRatio="xMidYMid meet"
   >
     <defs>
@@ -134,31 +124,31 @@
       x={w / 2}
       y={h / 2 - 6}
       text-anchor="middle"
-      font-family="JetBrains Mono, monospace"
-      font-size="32"
+      font-family="inherit"
+      font-size={percentage == null ? 20 : 36}
       font-weight="700"
       style="fill: rgb(var(--text-default)); paint-order: stroke; stroke: rgb(var(--bg-panel)); stroke-width: 4px;"
     >
-      {pct.toFixed(0)}%
+      {percentage == null ? "No level" : `${pct.toFixed(0)}%`}
     </text>
     {#if litres != null}
       <text
         x={w / 2}
         y={h / 2 + 18}
         text-anchor="middle"
-        font-family="JetBrains Mono, monospace"
+        font-family="inherit"
         font-size="13"
         style="fill: rgb(var(--text-muted)); paint-order: stroke; stroke: rgb(var(--bg-panel)); stroke-width: 4px;"
       >
-        {Math.round(litres)} L{capacity ? ` / ${Math.round(capacity)}` : ""}
+        {Math.round(litres)} L{capacity ? ` of ${Math.round(capacity)} L` : ""}
       </text>
     {/if}
   </svg>
 
-  <!-- 10-bar vertical gauge per mockup -->
-  <div class="flex w-6 flex-col-reverse gap-[3px] py-1">
+  {#if bars != null}
+  <div role="img" aria-label={`Sensor ${bars} of 10 bars`} title={`${bars}/10 bars`} class="flex w-4 flex-col-reverse gap-[3px] py-1">
     {#each Array(10) as _, i}
-      {@const lit = i < computedBars}
+      {@const lit = i < bars}
       <div
         class="flex-1 rounded-sm"
         class:bg-brand-blue={lit && i >= 2}
@@ -170,4 +160,5 @@
       ></div>
     {/each}
   </div>
+  {/if}
 </div>

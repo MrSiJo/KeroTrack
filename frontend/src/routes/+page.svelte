@@ -2,10 +2,7 @@
   import { onMount } from "svelte";
 
   import { api } from "$lib/api";
-  import HeroCosts from "$lib/components/HeroCosts.svelte";
-  import HeroForecast from "$lib/components/HeroForecast.svelte";
-  import HeroMqtt from "$lib/components/HeroMqtt.svelte";
-  import HeroRecords from "$lib/components/HeroRecords.svelte";
+  import PriceTile from "$lib/components/PriceTile.svelte";
   import HeroTrends from "$lib/components/HeroTrends.svelte";
   import OrderCountdown from "$lib/components/OrderCountdown.svelte";
   import TankHeroPanel from "$lib/components/TankHeroPanel.svelte";
@@ -29,26 +26,24 @@
   let reading = $derived($liveStatus.status?.reading);
 </script>
 
-<div class="grid grid-cols-12 gap-4">
-  <div class="col-span-12"><OrderCountdown {summary} failed={summaryFailed} linkToBuying /></div>
-  <section class="col-span-12 lg:col-span-5">
+<div class="grid min-w-0 grid-cols-1 gap-4">
+  <OrderCountdown {summary} failed={summaryFailed} linkToBuying />
+  {#if reading}
     <TankHeroPanel {summary} {summaryFailed} />
-  </section>
-
-  <section class="col-span-12 lg:col-span-7">
-    <div class="grid grid-cols-2 gap-3">
-      <HeroTrends size="tile" />
-      <HeroForecast size="tile" {summary} />
-      <HeroCosts size="tile" />
-      <HeroRecords size="tile" />
-      <div class="col-span-2"><HeroMqtt size="tile" /></div>
-    </div>
-  </section>
-
-  {#if reading == null}
-    <p class="col-span-12 text-sm text-text-muted">
-      No readings yet. Point <code class="font-mono">mqtt.broker</code> at your real
-      broker via Settings, or run the Phase 6 migrator to import a v1 snapshot.
-    </p>
+  {:else if $liveStatus.loading}
+    <p role="status">Checking tank level…</p>
+  {:else}
+    <section class="space-y-2 rounded-xl border border-border bg-bg-panel p-5">
+      <h1 class="text-xl font-semibold">{$liveStatus.error ? "Tank level unavailable" : "Waiting for the first tank reading"}</h1>
+      <p class="text-sm text-text-muted">Check the sensor connection and confirm the broker and topic in Settings.</p>
+      <div class="flex flex-wrap gap-4 text-sm text-brand-blue-2">
+        <a href="/mqtt">Check system health</a>
+        <a href="/settings">Open settings</a>
+      </div>
+    </section>
   {/if}
+  <div class="grid min-w-0 gap-4 lg:grid-cols-2">
+    <HeroTrends size="tile" />
+    <PriceTile target={summary?.trigger_ppl} />
+  </div>
 </div>

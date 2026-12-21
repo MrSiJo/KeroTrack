@@ -94,10 +94,10 @@
   {size}
   accent="teal"
   label="Trends"
-  range="30d"
+  range="30 days"
   headline={consumedL() != null ? `${consumedL()! >= 0 ? "−" : "+"}${Math.abs(consumedL()!)} L` : "—"}
   sub={`${refills()} refill${refills() === 1 ? "" : "s"} · ${avgLDay() != null ? avgLDay()!.toFixed(1) : "—"} L/d avg`}
   href="/trends"
 >
-  <div bind:this={chartEl} class={size === "tile" ? "h-[34px] w-full" : "h-[100px] w-full"}></div>
+  <div bind:this={chartEl} class={size === "tile" ? "h-16 w-full" : "h-[100px] w-full"}></div>
 </HeroShell>

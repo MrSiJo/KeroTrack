@@ -28,122 +28,60 @@
     Number(setting("alerts.low_level_threshold_pct") ?? 20),
   );
 
-  let pct = $derived(reading?.percentage_remaining ?? 0);
-  let bars = $derived(reading?.bars_remaining ?? null);
-  // Reserve date comes from the runway (same source as the order countdown).
-  // The analysis value is only a fallback when the runway is unavailable.
-  let today = $derived(isoToday());
-  let useFallback = $derived(summary === undefined || (summaryFailed && !summary));
-  let reserveDate = $derived(
-    useFallback
-      ? (analysis?.estimated_empty_date ?? null)
-      : (activeScenario(summary)?.run_out ?? null),
-  );
-  let daysRemaining = $derived(daysUntil(reserveDate, today));
-  let costToFill = $derived(
-    reading?.cost_to_fill != null && reading.cost_to_fill !== ""
-      ? Number(reading.cost_to_fill)
-      : null,
-  );
-  let currentPpl = $derived(
-    reading?.current_ppl != null ? Number(reading.current_ppl) : null,
-  );
-
-  let levelTone = $derived<"default" | "amber" | "red">(
-    pct <= lowThreshold * 0.5
-      ? "red"
-      : pct <= lowThreshold
-        ? "amber"
-        : "default",
-  );
-  let daysTone = $derived<"default" | "amber" | "red">(
-    daysRemaining == null
-      ? "default"
-      : daysRemaining < 14
-        ? "red"
-        : daysRemaining < 30
-          ? "amber"
-          : "default",
-  );
-
-  function fmtNum(v: number | null | undefined, digits = 0): string {
-    return v == null || !Number.isFinite(v) ? "n/a" : v.toFixed(digits);
-  }
-
-  const toneClass: Record<string, string> = {
-    default: "text-text",
-    amber: "text-brand-amber",
-    red: "text-brand-red",
-  };
+  let pct = $derived(reading?.percentage_remaining ?? null);
+  let reserveDate = $derived(activeScenario(summary)?.run_out ?? null);
+  let daysRemaining = $derived(daysUntil(reserveDate, isoToday()));
+  let cost = $derived(reading?.cost_to_fill?.trim() ? Number(reading.cost_to_fill) : null);
+  let average = $derived(analysis?.avg_daily_consumption_l);
 </script>
 
-<section class="relative overflow-hidden rounded-lg border border-border bg-bg-panel p-4">
-  <div class="absolute left-0 top-0 h-full w-[3px] bg-brand-blue"></div>
-  <div class="text-[10px] font-medium uppercase tracking-wide text-brand-blue">
-    Now: Dashboard
+<section aria-label="Tank overview" class="grid items-center gap-5 rounded-xl border border-border bg-bg-panel p-4 sm:grid-cols-[2fr_3fr] sm:p-6 md:grid-cols-1 lg:grid-cols-[2fr_3fr] lg:gap-10">
+  <div class="mx-auto w-full min-w-0 max-w-[340px]">
+    <TankSilhouette percentage={pct} litres={reading?.litres_remaining ?? null}
+      {capacity} bars={reading?.bars_remaining ?? null} {lengthCm} {heightCm} {lowThreshold} />
+    {#if reading?.date}
+      <p class="mt-2 text-center text-xs text-text-muted">
+        {formatStamp(reading.date)}
+        {#if reading.bars_remaining != null} · {reading.bars_remaining}/10 bars{/if}
+      </p>
+    {/if}
   </div>
 
-  <div class="mt-3 flex items-start gap-4">
-    <div class="w-72 flex-shrink-0">
-      <TankSilhouette
-        percentage={pct}
-        litres={reading?.litres_remaining ?? null}
-        capacity={capacity}
-        bars={bars}
-        {lengthCm}
-        {heightCm}
-      />
-    </div>
-
-    <div class="flex flex-1 flex-col justify-between gap-3 self-stretch">
-      <div>
-        <div class="text-[10px] uppercase tracking-wide text-text-label">Bars · Remaining</div>
-        <div class="mt-0.5 flex items-baseline gap-2 font-mono">
-          <span class="text-2xl font-semibold text-text">{bars ?? "n/a"}<span class="text-sm text-text-muted">/10</span></span>
-          <span class="text-text-subtle">·</span>
-          <span class={`text-2xl font-semibold ${toneClass[levelTone]}`}>{fmtNum(pct, 0)}<span class="text-sm text-text-muted">%</span></span>
-        </div>
-        <div class="text-[11px] text-text-subtle">{fmtNum(reading?.litres_remaining, 0)} L / {Math.round(capacity)}</div>
+  <div class="min-w-0 space-y-4">
+    {#if reading?.leak_detected === "y"}
+      <p class="rounded bg-red-950 px-3 py-2 font-medium text-red-100">Possible leak detected. Check the tank.</p>
+    {/if}
+    {#if reading?.refill_detected === "y"}
+      <p class="rounded bg-emerald-950 px-3 py-2 text-emerald-100">Refill detected</p>
+    {/if}
+    {#if pct != null && pct <= lowThreshold}
+      <p class="rounded px-3 py-2 text-white" class:bg-red-900={pct <= lowThreshold / 2} class:bg-amber-900={pct > lowThreshold / 2}>
+        {pct <= lowThreshold / 2 ? "Critical oil level" : "Low oil level"} · Check delivery times
+      </p>
+    {/if}
+    <a href="/forecast" class="block rounded group">
+      <div class="text-sm text-text-muted">Estimated reserve date</div>
+      <div class="mt-1 flex flex-wrap items-baseline gap-x-3">
+        {#if daysRemaining != null}
+          <span class="text-3xl font-semibold tracking-tight group-hover:underline lg:text-4xl">{formatDate(reserveDate)}</span>
+          <span class="text-text-muted">{relativeDays(daysRemaining)}</span>
+        {:else}
+          <span>{summaryFailed ? "Forecast unavailable" : summary ? "No date projected" : "Loading forecast…"}</span>
+        {/if}
       </div>
-
-      <div>
-        <div class="text-[10px] uppercase tracking-wide text-text-label">Days to reserve</div>
-        <div class="mt-0.5 font-mono">
-          <span class={`text-xl font-semibold ${toneClass[daysTone]}`}>{fmtNum(daysRemaining, 0)}</span>
-          {#if reserveDate}
-            <span class="ml-2 text-[11px] text-text-subtle">{formatDate(reserveDate)}, {relativeDays(daysRemaining)}</span>
-          {/if}
-        </div>
-      </div>
-
-      <div>
-        <div class="text-[10px] uppercase tracking-wide text-text-label">Cost to fill</div>
-        <div class="mt-0.5 font-mono">
-          <span class="text-xl font-semibold text-text">{costToFill != null && Number.isFinite(costToFill) ? `£${costToFill.toFixed(0)}` : "n/a"}</span>
-          {#if currentPpl != null}
-            <span class="ml-2 text-[11px] text-text-subtle">@ {fmtNum(currentPpl, 2)} p/L</span>
-          {/if}
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="mt-3 flex items-center justify-between border-t border-border pt-2">
-    <div class="flex flex-wrap gap-2">
-      {#if reading?.refill_detected === "y"}
-        <span class="rounded border border-brand-emerald/40 bg-emerald-950/40 px-2 py-1 text-[11px] text-brand-emerald">Refill detected</span>
-      {/if}
-      {#if reading?.leak_detected === "y"}
-        <span class="rounded border border-brand-red/40 bg-red-950/40 px-2 py-1 text-[11px] text-brand-red">Leak detected</span>
-      {/if}
-      {#if levelTone === "red"}
-        <span class="rounded border border-brand-red/40 bg-red-950/40 px-2 py-1 text-[11px] text-brand-red">Critical level, order now</span>
-      {:else if levelTone === "amber"}
-        <span class="rounded border border-brand-amber/40 bg-amber-950/40 px-2 py-1 text-[11px] text-brand-amber">Below {lowThreshold}%, plan a refill</span>
-      {/if}
-    </div>
-    <div class="font-mono text-[11px] text-text-subtle">
-      last reading {reading?.date ? formatStamp(reading.date) : "n/a"}
+      <span class="mt-1 block text-sm text-text-muted group-hover:underline">View forecast →</span>
+    </a>
+    <div class="grid grid-cols-2 gap-3 border-t border-border pt-4">
+      <a href="/trends" class="group rounded">
+        <div class="text-sm text-text-muted">Average daily use</div>
+        <div class="my-1 text-xl font-semibold sm:text-2xl">{average == null ? "—" : `${average.toFixed(1)} L`}</div>
+        <span class="text-sm text-text-muted group-hover:underline">Usage trends →</span>
+      </a>
+      <a href="/costs" class="group rounded">
+        <div class="text-sm text-text-muted">Estimated fill cost</div>
+        <div class="my-1 text-xl font-semibold sm:text-2xl">{cost != null && Number.isFinite(cost) ? `£${cost.toFixed(0)}` : "—"}</div>
+        <span class="text-sm text-text-muted group-hover:underline">{reading?.current_ppl != null ? `${reading.current_ppl.toFixed(2)}p/L` : "View costs"} →</span>
+      </a>
     </div>
   </div>
 </section>
