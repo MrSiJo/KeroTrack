@@ -97,6 +97,11 @@ async def _headroom(sf: async_sessionmaker, svc: SettingsService) -> float | Non
     return capacity * safe - litres
 
 
+async def _can_order(sf: async_sessionmaker, svc: SettingsService) -> bool:
+    room = await _headroom(sf, svc)
+    return room is not None and room >= float(await svc.get("buying.min_order_litres"))
+
+
 async def _latest_index(sf: async_sessionmaker) -> PriceQuote | None:
     async with sf() as session:
         return (
@@ -189,8 +194,8 @@ async def run_buying(
 ) -> dict:
     """Run the buying job once and return the summary.
 
-    `cadence` limits the quote poll to providers of that cadence
-    ("frequent" or "daily"); None polls every configured provider.
+    Scheduled runs ("frequent" or "daily") poll matching providers only
+    when the minimum delivery fits. None is a manual refresh of all providers.
     """
     svc = settings_service
     now = now or local_now()
@@ -205,7 +210,11 @@ async def run_buying(
     # 2. Supplier quotes. The postcode is never logged.
     try:
         postcode = str(await svc.get("buying.postcode") or "").strip()
-        if postcode:
+        if not postcode:
+            logger.info("buying: postcode empty; skipping supplier quotes")
+        elif cadence is not None and not await _can_order(sf, svc):
+            logger.info("buying: minimum order cannot be confirmed to fit; skipping quotes")
+        else:
             logger.info("buying: postcode set; polling supplier quotes")
             litres = int(await svc.get("buying.order_litres"))
             tanker = str(await svc.get("buying.tanker"))
@@ -221,8 +230,6 @@ async def run_buying(
                     async with httpx.AsyncClient() as client:
                         results = await poll(client, req, names, email_pattern=pattern)
                 await save_poll(sf, now_str, litres, results)
-        else:
-            logger.info("buying: postcode empty; skipping supplier quotes")
     except Exception:  # noqa: BLE001
         logger.exception("buying: supplier quote poll failed")
 
@@ -251,7 +258,9 @@ async def run_buying(
     order_by: date | None = None
     run_out: date | None = None
     scenario = NORMAL
+    min_order_l: int | None = None
     try:
+        min_order_l = int(await svc.get("buying.min_order_litres"))
         headroom = await _headroom(sf, svc)
         best = await _best_latest(sf, now)
         if bundle is not None:
@@ -266,7 +275,7 @@ async def run_buying(
                 SignalInputs(
                     today=now.date(),
                     headroom_l=headroom,
-                    min_order_l=float(await svc.get("buying.min_order_litres")),
+                    min_order_l=min_order_l,
                     order_by=order_by,
                     warn_days=int(await svc.get("buying.warn_days")),
                     trigger_ppl=trigger if trigger is not None else 0.0,
@@ -278,6 +287,8 @@ async def run_buying(
         logger.exception("buying: signal computation failed")
 
     payload: dict[str, Any] = {
+        "updated_at": now_str,
+        "min_order_l": min_order_l,
         "state": state,
         "best_total": _round(best.total_inc_vat, 2) if best is not None else None,
         "best_supplier": best.supplier if best is not None else None,

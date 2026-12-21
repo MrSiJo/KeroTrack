@@ -26,6 +26,8 @@ FIX = json.loads((pathlib.Path(__file__).parents[1] / "fixtures" / "hfd_quote.js
 HFD_URL = "https://homefuelsdirect.co.uk/index.php"
 NOW = datetime(2026, 8, 31, 18, 0)
 PAYLOAD_KEYS = {
+    "updated_at",
+    "min_order_l",
     "state",
     "best_total",
     "best_supplier",
@@ -136,6 +138,8 @@ async def test_run_buying_writes_quotes_alerts_and_publishes(
     assert len(pub.payloads) == 1
     payload = pub.payloads[0]
     assert set(payload) == PAYLOAD_KEYS
+    assert payload["updated_at"] == "2026-08-31 18:00:00"
+    assert payload["min_order_l"] == 500
     assert payload["state"] == "buy_now"
     assert payload["best_total"] == pytest.approx(551.25)
     assert payload["best_ppl_effective"] == pytest.approx(105.0)
@@ -641,6 +645,47 @@ async def test_supplier_with_only_failures_shows_its_error(
     summary = await build_summary(sf, seeded_settings, now=NOW)
     errors = [q for q in summary["quotes"] if q["supplier"] == "nwffuels"]
     assert errors and errors[0]["error"] == "no email configured"
+
+
+@pytest.mark.parametrize(
+    "cadence,level,minimum,expected",
+    [
+        ("frequent", 450.1, 500, 0),
+        ("daily", 450.1, 500, 0),
+        ("daily", None, 500, 0),
+        ("frequent", 450, 500, 1),
+        ("daily", 450, 500, 1),
+        ("frequent", 450, 600, 0),
+        (None, 800, 500, 1),  # Manual refresh always polls.
+    ],
+)
+async def test_scheduled_quotes_need_safe_room_for_minimum_order(
+    sf, seeded_settings, monkeypatch, cadence, level, minimum, expected
+) -> None:
+    from unittest.mock import AsyncMock
+
+    await _configure(seeded_settings)
+    await seeded_settings.set("tank.capacity_l", 1000)
+    await seeded_settings.set("buying.safe_fill_pct", 0.95)
+    await seeded_settings.set("buying.min_order_litres", minimum)
+    await seeded_settings.set("buying.providers", ["homefuelsdirect", "westernfuel"])
+    if level is not None:
+        await _add(sf, Reading(date="2026-08-31 12:00:00", id="probe", litres_remaining=level))
+    await _add(sf, Reading(
+        date="2026-08-31 13:00:00", id="probe", litres_remaining=10,
+        raw_flags="noise_suppressed",
+    ))
+    poll = AsyncMock(return_value=[])
+    monkeypatch.setattr("kerotrack.buying.service.poll", poll)
+    prices = SimpleNamespace(refresh=AsyncMock(return_value=SimpleNamespace(boilerjuice_ppl=90)))
+    pub = FakePublisher()
+    await run_buying(
+        sf=sf, settings_service=seeded_settings, publisher=pub, prices=prices,
+        now=NOW, cadence=cadence,
+    )
+    prices.refresh.assert_awaited_once()
+    assert len(pub.payloads) == 1
+    assert poll.await_count == expected
 
 
 @respx.mock(assert_all_called=False)

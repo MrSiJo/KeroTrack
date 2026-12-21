@@ -32,8 +32,8 @@ This is the v1 algorithm restored (backlog A1):
    is the flat rate capped at 400 (HDD>0) or 700 (HDD=0).
 
 Output shape: every key in spec §3.2 is still present with the same types
-and rounding, plus one added key, ``heating_estimate_basis`` (``"model"``,
-``"nest"`` or ``"legacy"``, see point 4).
+and rounding, plus ``heating_estimate_basis`` (see point 4) and
+``forecast_basis`` (the target of the legacy empty-date fields).
 """
 
 from __future__ import annotations
@@ -643,6 +643,7 @@ async def compute(
         "total_consumption_since_refill": round(total_consumption, 1),
         "avg_daily_consumption_l": round(avg_daily_consumption_l, 2),
         "estimated_days_remaining": round(estimated_days_remaining, 1),
+        "forecast_basis": "reserve" if bundle is not None else "empty",
         "estimated_empty_date": empty_date,
         "consumption_per_hdd_l": round(consumption_per_hdd, 4),
         "upcoming_month_hdd": round(upcoming_month_hdd, 2),
@@ -693,7 +694,8 @@ async def run_analysis(
     if payload is None:
         logger.info("Not enough data for analysis run")
         return None
-    await _persist(sf, payload)
+    # The forecast target is transport metadata, not an AnalysisResult column.
+    await _persist(sf, {k: v for k, v in payload.items() if k != "forecast_basis"})
     await publisher.publish_analysis(payload)
     if pubsub is not None:
         await pubsub.publish("analysis", payload)

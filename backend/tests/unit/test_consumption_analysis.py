@@ -573,6 +573,7 @@ async def test_empty_date_comes_from_seasonal_projection(
     assert run_out is not None
     days = (run_out - latest.date()).days
     assert payload["estimated_empty_date"] == f"{run_out.isoformat()} 00:00:00"
+    assert payload["forecast_basis"] == "reserve"
     assert payload["remaining_date_empty_hdd"] == payload["estimated_empty_date"]
     assert payload["estimated_days_remaining"] == pytest.approx(days)
     assert payload["remaining_days_empty_hdd"] == pytest.approx(days)
@@ -609,6 +610,7 @@ async def test_projection_failure_falls_back_to_legacy(
     assert payload["estimated_days_remaining"] == pytest.approx(403.0 / 1.83, abs=1.0)
     expected = latest + timedelta(days=payload["estimated_days_remaining"])
     assert payload["estimated_empty_date"][:10] == expected.strftime("%Y-%m-%d")
+    assert payload["forecast_basis"] == "empty"
 
 
 async def test_heating_estimate_uses_nest_model_when_active(
