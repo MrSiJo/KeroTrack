@@ -3,7 +3,9 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
 
+  import "@fontsource-variable/inter/index.css";
   import "../app.css";
+  import { readingAge } from "$lib/readingAge";
 
   import KeyboardHints from "$lib/components/KeyboardHints.svelte";
   import Sidebar from "$lib/components/Sidebar.svelte";
@@ -53,18 +55,28 @@
       }
     });
   });
+
+  const titles: Record<string, string> = {
+    "/": "Dashboard", "/mqtt": "System health", "/records": "History",
+    "/buying": "Buying", "/forecast": "Forecast", "/settings": "Settings",
+    "/trends": "Trends", "/costs": "Costs", "/onboarding": "Getting started",
+  };
+  let silence = $derived(Number($settings.items.find(i => i.key === "alerts.sensor_silence_minutes")?.value ?? 90));
+  let age = $derived($liveStatus.health?.age_seconds);
+  let stale = $derived(age != null && silence > 0 && age >= silence * 60);
+
+  $effect(() => {
+    if (!$auth.user) return;
+    const timer = setInterval(() => void liveStatus.refresh(), 60000);
+    return () => {
+      clearInterval(timer);
+      liveStatus.stop();
+    };
+  });
 </script>
 
 <svelte:head>
   <title>KeroTrack v2</title>
-  <link
-    rel="preconnect"
-    href="https://rsms.me/"
-  />
-  <link
-    rel="stylesheet"
-    href="https://rsms.me/inter/inter.css"
-  />
 </svelte:head>
 
 <KeyboardHints />
@@ -78,38 +90,22 @@
 {:else}
   <div class="flex min-h-screen bg-bg-page">
     <Sidebar />
-    <div class="flex flex-1 flex-col">
-      <header
-        class="flex items-center justify-between border-b border-border px-6 py-3"
-      >
-        <div class="text-sm text-text-muted">
-          {page.url.pathname === "/" ? "Dashboard" : page.url.pathname.slice(1)}
-        </div>
+    <div class="min-w-0 flex-1">
+      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 md:px-6">
+        <span class="text-sm font-semibold">{titles[page.url.pathname] ?? "KeroTrack"}</span>
         <div class="flex items-center gap-3">
-          {#if $liveStatus.health}
-            <span
-              class="rounded px-2 py-0.5 text-xs"
-              class:bg-emerald-900={$liveStatus.health.db === "ok"}
-              class:text-brand-emerald={$liveStatus.health.db === "ok"}
-              class:bg-red-900={$liveStatus.health.db === "down"}
-              class:text-brand-red={$liveStatus.health.db === "down"}
-            >
-              db: {$liveStatus.health.db}
-            </span>
-            <span
-              class="rounded px-2 py-0.5 text-xs"
-              class:bg-emerald-900={$liveStatus.health.mqtt_connected}
-              class:text-brand-emerald={$liveStatus.health.mqtt_connected}
-              class:bg-amber-900={!$liveStatus.health.mqtt_connected}
-              class:text-brand-amber={!$liveStatus.health.mqtt_connected}
-            >
-              mqtt: {$liveStatus.health.mqtt_connected ? "connected" : "off"}
-            </span>
-          {/if}
+          <a href="/mqtt" class="text-xs hover:underline sm:text-sm"
+            class:text-brand-amber={stale || !!$liveStatus.error}
+            class:text-text-muted={!stale && !$liveStatus.error}>
+            {#if $liveStatus.error}Status unavailable
+            {:else if !$liveStatus.health}Checking sensor…
+            {:else if age == null}{$liveStatus.health.last_reading_at ? "Age unknown" : "No reading"}
+            {:else}{stale ? "Delayed" : "Sensor"} · {readingAge(age)}{/if}
+          </a>
           <ThemeToggle />
         </div>
       </header>
-      <main class="flex-1 px-6 py-6">
+      <main class="mx-auto max-w-screen-2xl px-4 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] md:p-6">
         {@render children?.()}
       </main>
     </div>

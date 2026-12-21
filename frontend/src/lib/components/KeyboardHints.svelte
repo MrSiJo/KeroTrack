@@ -16,7 +16,7 @@
     }
     if (e.key === "?") {
       alert(
-        "Vim-style nav: g d / g t / g f / g c / g r / g m / g s — Dashboard, Trends, Forecast, Costs, Records, MQTT, Settings.",
+        "Vim-style nav: g d / g t / g f / g c / g b / g r / g m / g s — Dashboard, Trends, Forecast, Costs, Buying, History, System health, Settings.",
       );
       return;
     }
@@ -26,6 +26,7 @@
         t: "/trends",
         f: "/forecast",
         c: "/costs",
+        b: "/buying",
         r: "/records",
         m: "/mqtt",
         s: "/settings",
