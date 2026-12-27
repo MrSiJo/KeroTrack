@@ -9,7 +9,8 @@ _HANDLER_NAME = "kerotrack-root"
 _FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 # httpx logs every request URL at INFO, and quote URLs carry the postcode as a
 # query parameter. Cap these loggers so a URL never reaches the logs.
-_QUIET_LOGGERS = ("httpx", "httpcore")
+# The MCP transport says "Terminating session: None" at INFO for every request.
+_QUIET_LOGGERS = ("httpx", "httpcore", "mcp.server.streamable_http")
 
 
 def configure_logging(level: str) -> None:

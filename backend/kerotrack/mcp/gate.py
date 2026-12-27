@@ -50,8 +50,22 @@ class McpGate:
             )
             await refusal(scope, receive, send)
             return
-        # One spelling for the MCP app, so the slash never causes a redirect.
-        inner = dict(scope, path="/mcp", raw_path=b"/mcp")
+        if scope["method"] != "POST":
+            # The SDK answers GET with an event stream that never ends, which
+            # would hold up a stop of the whole app. Stateless MCP needs POST only.
+            refusal = JSONResponse(
+                {"error": "method_not_allowed"},
+                status_code=405,
+                headers={"Allow": "POST"},
+            )
+            await refusal(scope, receive, send)
+            return
+        # One spelling for the MCP app: no redirect for the slash, and a lower
+        # case Host, because the SDK compares host names exactly.
+        headers = [
+            (k, v.lower() if k.lower() == b"host" else v) for k, v in scope["headers"]
+        ]
+        inner = dict(scope, path="/mcp", raw_path=b"/mcp", headers=headers)
         await self._mcp_app(inner, receive, send)
 
     async def _allowed(self, scope: Scope) -> bool:

@@ -150,6 +150,20 @@ def test_every_method_is_gated(mcp_client: tuple[TestClient, str], method: str) 
     assert client.request(method, "/mcp").status_code == 401
 
 
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize("method", ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"])
+def test_only_post_is_served(
+    mcp_client: tuple[TestClient, str], method: str, path: str
+) -> None:
+    """A GET would open an event stream that never ends and holds up a stop."""
+    client, token = mcp_client
+    resp = client.request(method, path, headers=_headers(token))
+    assert resp.status_code == 405
+    assert resp.headers["allow"] == "POST"
+    if method != "HEAD":
+        assert resp.json() == {"error": "method_not_allowed"}
+
+
 def test_odd_authorization_headers_are_refused(
     mcp_client: tuple[TestClient, str],
 ) -> None:
@@ -262,14 +276,34 @@ def test_other_spellings_do_not_exist(
     assert resp.status_code == 404
 
 
-@pytest.mark.parametrize("root_path", ["/kt", "/mcp"])
+@pytest.mark.parametrize(
+    ("root_path", "path", "without", "with_token"),
+    [
+        ("/kt", "/mcp", 401, 200),
+        ("/kt", "/mcp/", 401, 200),
+        ("/kt", "/kt/mcp", 404, 404),
+        ("/kt", "/kt/mcp/", 404, 404),
+        # The MCP app takes the prefix off `/mcp`, finds nothing left and says 404.
+        ("/mcp", "/mcp", 401, 404),
+        ("/mcp", "/mcp/", 401, 404),
+        ("/mcp", "/mcp/mcp", 404, 404),
+        ("/mcp", "/mcp/mcp/", 404, 404),
+    ],
+)
 def test_root_path_is_no_way_round(
-    start: Callable[..., TestClient], token_file: Path, token: str, root_path: str
+    start: Callable[..., TestClient],
+    token_file: Path,
+    token: str,
+    root_path: str,
+    path: str,
+    without: int,
+    with_token: int,
 ) -> None:
     client = start(root_path=root_path, MCP_TOKEN_FILE=str(token_file))
-    for path in ("/mcp", "/mcp/", f"{root_path}/mcp", f"{root_path}/mcp/"):
-        resp = client.post(path, headers=_headers(), json=INITIALIZE)
-        assert resp.status_code in {401, 404}, path
+    resp = client.post(path, headers=_headers(), json=INITIALIZE)
+    assert resp.status_code == without
+    resp = client.post(path, headers=_headers(token), json=INITIALIZE)
+    assert resp.status_code == with_token
 
 
 def test_other_routes_untouched(mcp_client: tuple[TestClient, str]) -> None:
@@ -321,6 +355,32 @@ def test_host_allowlist_takes_a_comma_list(
         assert resp.status_code == status, host
 
 
+def test_host_allowlist_ignores_case(
+    start: Callable[..., TestClient], token_file: Path, token: str
+) -> None:
+    client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="Oil.Example")
+    for host in ("oil.example", "OIL.example", "OIL.example:8840"):
+        headers = _headers(token, Host=host)
+        resp = client.post("/mcp", headers=headers, json=INITIALIZE)
+        assert resp.status_code == 200, host
+
+
+@pytest.mark.parametrize("value", [",", " , ", ",,"])
+def test_host_allowlist_without_names_stops_the_start(
+    start: Callable[..., TestClient], token_file: Path, value: str
+) -> None:
+    with pytest.raises(ValueError, match="MCP_ALLOWED_HOSTS"):
+        start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS=value)
+
+
+def test_blank_host_allowlist_counts_as_empty(
+    start: Callable[..., TestClient], token_file: Path, token: str
+) -> None:
+    client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="  ")
+    resp = client.post("/mcp", headers=_headers(token), json=INITIALIZE)
+    assert resp.status_code == 200
+
+
 def test_empty_host_allowlist_accepts_any_host(
     mcp_client: tuple[TestClient, str],
 ) -> None:
@@ -328,6 +388,33 @@ def test_empty_host_allowlist_accepts_any_host(
     resp = client.post("/mcp", headers=_headers(token), json=INITIALIZE)
     assert resp.request.headers["host"] == "testserver"
     assert resp.status_code == 200
+
+
+def test_subscriptions_are_refused(mcp_client: tuple[TestClient, str]) -> None:
+    """The newer protocol answers this with a stream that never ends."""
+    client, token = mcp_client
+    version = "2026-07-28"
+    headers = _headers(token)
+    headers |= {
+        "MCP-Protocol-Version": version,
+        "Mcp-Method": "subscriptions/listen",
+    }
+    body = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "subscriptions/listen",
+        "params": {
+            "notifications": {"toolsListChanged": True},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": version,
+                "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"},
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        },
+    }
+    resp = client.post("/mcp", headers=headers, json=body)
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == -32601
 
 
 def test_unknown_argument_refused(mcp_client: tuple[TestClient, str]) -> None:
@@ -381,6 +468,15 @@ def test_logging_not_duplicated(
         finally:
             root.setLevel(level)
     assert capsys.readouterr().err.count("only once please") == 1
+
+
+def test_a_call_adds_no_info_log_line(
+    mcp_client: tuple[TestClient, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    client, token = mcp_client
+    caplog.clear()
+    call(client, token, "get_status", {})
+    assert [r for r in caplog.records if r.name.startswith("mcp.")] == []
 
 
 def test_building_the_server_leaves_the_root_logger_alone(

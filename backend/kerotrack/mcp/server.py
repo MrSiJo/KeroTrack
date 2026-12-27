@@ -34,7 +34,13 @@ def build_server(state: State) -> MCPServer:
 
 def build_mcp_app(server: MCPServer, allowed_hosts: str) -> Starlette:
     """Wrap the server as an ASGI app that answers on `/mcp` only."""
-    names = [name.strip() for name in allowed_hosts.split(",") if name.strip()]
+    names = [n.strip().lower() for n in allowed_hosts.split(",") if n.strip()]
+    if allowed_hosts.strip() and not names:
+        # Only commas: going on would turn the Host check off by accident.
+        raise ValueError(
+            "MCP_ALLOWED_HOSTS is set but holds no host name. "
+            "Give a comma list of names, or leave it empty to accept any host."
+        )
     # Always explicit: the SDK default accepts only localhost.
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=bool(names),
@@ -88,7 +94,9 @@ def _new_server() -> MCPServer:
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     try:
-        return MCPServer("kerotrack", title="KeroTrack")
+        # Subscriptions are answered with an event stream that never ends, which
+        # would hold up a stop of the whole app.
+        return MCPServer("kerotrack", title="KeroTrack", subscriptions=False)
     finally:
         root.handlers[:] = handlers
         root.setLevel(level)

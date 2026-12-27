@@ -22,6 +22,13 @@ def test_noisy_http_loggers_are_capped_at_warning():
     assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING
 
 
+def test_mcp_transport_keeps_its_warnings():
+    configure_logging("INFO")
+    transport = logging.getLogger("mcp.server.streamable_http")
+    assert not transport.isEnabledFor(logging.INFO)
+    assert transport.isEnabledFor(logging.WARNING)
+
+
 async def test_quote_fetch_never_logs_the_postcode(caplog):
     import httpx
     import respx
