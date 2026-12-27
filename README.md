@@ -175,7 +175,7 @@ KeroTrack has a built in [MCP](https://modelcontextprotocol.io) endpoint, so Cla
 
 You can ask about:
 
-* the level now, how old that reading is, when the oil runs out and any leak or refill flag
+* the level now, how old that reading is, when the oil runs out and any leak or refill flagged in the last 48 hours
 * whether to order, by when, the best current quote and which way prices are moving
 * the forecast level on a later date, and what a colder winter would do
 * past supplier quotes
@@ -195,6 +195,8 @@ For example:
 These are answered by eight tools: `get_status`, `get_buying_advice`, `get_forecast`, `get_quotes`, `get_usage`, `get_costs`, `get_refills` and `get_heating`.
 
 ### Turn it on
+
+The image must be a release that includes MCP. If `KEROTRACK_TAG` in `.env` pins an older one, move it to a newer release first: an older image has no `mcp-token` command.
 
 1. Add this line to `.env`:
 
@@ -219,8 +221,10 @@ These are answered by eight tools: `get_status`, `get_buying_advice`, `get_forec
 4. Add the server to Claude Code:
 
    ```bash
-   claude mcp add --transport http kerotrack http://<your-host>:9176/mcp --header "Authorization: Bearer <token>"
+   claude mcp add --scope user --transport http kerotrack http://<your-host>:9176/mcp --header "Authorization: Bearer <token>"
    ```
+
+   `--scope user` makes it available in every folder you use Claude Code in. Without it, it works only in the folder where you ran the command. If TLS is in front of the API port, use that `https://` address instead.
 
 Until the first token exists, every request is refused.
 
@@ -237,9 +241,11 @@ docker exec kerotrack-api python -m kerotrack.cli mcp-token revoke laptop
 
 The endpoint is on the API port (`BACKEND_PORT`, 9176 by default). It is not on the UI port, and the UI's reverse proxy does not serve it.
 
-Plain HTTP sends the token unencrypted, so use it only on a network you trust. Otherwise put TLS in front of the API port.
+Plain HTTP sends the token unencrypted, so use it only on a network you trust. Otherwise put TLS in front of the API port and use its `https://` address in the `claude mcp add` command.
 
-`MCP_ALLOWED_HOSTS` limits which host names the endpoint answers to, for example `oil.example.com,localhost`. Each name matches with or without a port. When it is set, any request with an `Origin` header is also refused, so browser based clients will not work. A value made of commas only stops the API from starting.
+Browser based clients are not supported.
+
+`MCP_ALLOWED_HOSTS` limits which host names the endpoint answers to, for example `oil.example.com,localhost`. Each name matches with or without a port. When it is set, any request with an `Origin` header is also refused. A value made of commas only stops the API from starting.
 
 ## Architecture
 
