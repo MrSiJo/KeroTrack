@@ -19,6 +19,21 @@ change, not the contract.
   `services/auth_service.py::bootstrap_user`. A second successful setup is a
   bug, not a feature — even if usernames or payloads differ.
 
+### MCP endpoint
+- `/mcp` is outside `/api`. `kerotrack/mcp/gate.py` guards it with a bearer
+  token and runs outside the session, login and CSRF layers, so a web login
+  does not open it. It does not exist unless `MCP_TOKEN_FILE` is set.
+- It fails closed. A missing or damaged token file, or anything unclear in
+  it, refuses the request. Only token hashes are stored.
+- It is read only. No tool writes to the database or uses the network.
+- No tool may return settings: they hold secrets and the postcode. The few
+  values taken from settings, such as the reserve, are picked one by one.
+- Reads return named columns only, so that a column added to a table later
+  stays private until someone lists it.
+- Only `POST` is served and MCP subscriptions stay off. `GET` and
+  subscriptions would each open a stream that never ends, which would hold up
+  a stop of the container.
+
 ### Auth + secrets
 - Passwords are hashed with Argon2id via `security/crypto.py`. Don't
   introduce plaintext comparisons or alternative hashes.

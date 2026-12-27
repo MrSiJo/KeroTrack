@@ -152,6 +152,9 @@ Configuration lives in two places.
 | `DATABASE_URL`          | no       | `sqlite+aiosqlite:////app/data/kerotrack.db`       | Override only if you want a non-default DB path.      |
 | `SESSION_COOKIE_SECURE` | no       | `true`                                             | Set to `false` for plain-HTTP local dev. Defaults assume nginx-proxy-manager terminates TLS upstream. |
 | `KEROTRACK_TAG`         | no       | `latest`                                           | Image tag to pull from GHCR. Only used by `compose.yaml`. |
+| `MCP_TOKEN_FILE`        | no       | empty                                              | Path to the MCP token file. Empty means the MCP endpoint is off. See [Ask Claude about your oil](#ask-claude-about-your-oil-mcp). |
+| `MCP_SERVER_NAME`       | no       | `kerotrack`                                        | Written into each new token. A token that lists servers works only if this name is listed, so changing it stops existing tokens working. |
+| `MCP_ALLOWED_HOSTS`     | no       | empty                                              | Comma list of host names the MCP endpoint answers to. Empty accepts any. |
 
 ### Settings catalogue (UI) — runtime tunables
 
@@ -165,6 +168,78 @@ After first-run setup, every other knob lives under **Settings**:
 - **Costs:** seasonal HDD source, base/peak rates, etc.
 
 Secret-flagged settings (MQTT password, Apprise URLs) redact on read and never appear in the audit log. Changes are recorded in `setting_changes` for traceability.
+
+## Ask Claude about your oil (MCP)
+
+KeroTrack has a built in [MCP](https://modelcontextprotocol.io) endpoint, so Claude can answer questions from your tank data. It is off by default. It is read only: it cannot log a delivery, run a job or change a setting.
+
+You can ask about:
+
+* the level now, how old that reading is, when the oil runs out and any leak or refill flag
+* whether to order, by when, the best current quote and which way prices are moving
+* the forecast level on a later date, and what a colder winter would do
+* past supplier quotes
+* how much oil you used per day, week or month
+* what the oil you used has cost
+* the deliveries you have logged
+* how long the heating ran and how cold it was
+
+For example:
+
+* "How much oil have I got left?"
+* "Should I order yet?"
+* "What will the level be in March if the winter is cold?"
+* "How much did we use last month?"
+* "When did we last fill up, and what did we pay?"
+
+These are answered by eight tools: `get_status`, `get_buying_advice`, `get_forecast`, `get_quotes`, `get_usage`, `get_costs`, `get_refills` and `get_heating`.
+
+### Turn it on
+
+1. Add this line to `.env`:
+
+   ```bash
+   MCP_TOKEN_FILE=/app/data/mcp-tokens.json
+   ```
+
+2. Recreate the backend so that it reads the new value:
+
+   ```bash
+   docker compose up -d backend
+   ```
+
+3. Create a token. Give it a name that says where you will use it:
+
+   ```bash
+   docker exec kerotrack-api python -m kerotrack.cli mcp-token add laptop
+   ```
+
+   The token is printed once. Only its hash is stored, so copy it now. Run this as the container's normal user, as shown. Do not add `-u root`, or the API may not be able to read the file.
+
+4. Add the server to Claude Code:
+
+   ```bash
+   claude mcp add --transport http kerotrack http://<your-host>:9176/mcp --header "Authorization: Bearer <token>"
+   ```
+
+Until the first token exists, every request is refused.
+
+### Manage tokens
+
+```bash
+docker exec kerotrack-api python -m kerotrack.cli mcp-token list
+docker exec kerotrack-api python -m kerotrack.cli mcp-token revoke laptop
+```
+
+`add` also takes `--ttl-days N` for a token that expires. Without it the token does not expire. Adding and revoking work at once, without a restart.
+
+### Network
+
+The endpoint is on the API port (`BACKEND_PORT`, 9176 by default). It is not on the UI port, and the UI's reverse proxy does not serve it.
+
+Plain HTTP sends the token unencrypted, so use it only on a network you trust. Otherwise put TLS in front of the API port.
+
+`MCP_ALLOWED_HOSTS` limits which host names the endpoint answers to, for example `oil.example.com,localhost`. Each name matches with or without a port. When it is set, any request with an `Origin` header is also refused, so browser based clients will not work. A value made of commas only stops the API from starting.
 
 ## Architecture
 
@@ -272,6 +347,7 @@ The timestamp and event flags belong to the latest trusted reading.
 │   │   ├── api/                          # routes + middleware
 │   │   ├── models/                       # SQLAlchemy models
 │   │   ├── ingest/                       # MQTT ingest + recalc pipeline
+│   │   ├── mcp/                          # read only MCP endpoint
 │   │   ├── prices/                       # external price scrapers
 │   │   ├── notifications/                # Apprise notifier
 │   │   ├── scheduler/                    # APScheduler wiring

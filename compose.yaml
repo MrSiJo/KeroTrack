@@ -33,6 +33,9 @@ services:
     container_name: kerotrack-api
     pull_policy: always
     restart: unless-stopped
+    # The MCP endpoint is off until `.env` has this line (see the README):
+    #   MCP_TOKEN_FILE=/app/data/mcp-tokens.json
+    # `.env` reaches the container through `env_file`, so nothing here changes.
     env_file:
       - .env
     environment:
