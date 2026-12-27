@@ -50,6 +50,7 @@ STATE_MEANINGS = {
     "wait": "There is room and no deadline, but the price is above the target.",
     "unknown": "There is not enough recent price data to say.",
 }
+WAIT_WITHOUT_TARGET = "There is room and no deadline, but no target price is set."
 
 # Only the columns named here are ever returned, so a column added to a table
 # later stays private until someone lists it. References and free text notes
@@ -209,12 +210,13 @@ def _run_out(
     return out
 
 
-def _price_trend(trend: Mapping[str, Any]) -> dict[str, Any]:
+def _price_trend(trend: Mapping[str, Any], target: float | None) -> dict[str, Any]:
     """The trend with its price basis in the names.
 
     The trend is stored prices with VAT added. Those include delivery and
     fees only when they came from a supplier quote, so they are not called
-    all in. The target is the all in trigger.
+    all in. The target is the all in trigger, passed in because the trend
+    leaves it out when there are no prices.
     """
     return {
         "status": trend["status"],
@@ -223,7 +225,7 @@ def _price_trend(trend: Mapping[str, Any]) -> dict[str, Any]:
         "current_inc_vat_ppl": trend["current_ppl"],
         "weekly_change_inc_vat_ppl": trend["ppl_per_week"],
         "projected_date": trend["projected_date"],
-        "target_all_in_ppl": trend["target_ppl"],
+        "target_all_in_ppl": target,
     }
 
 
@@ -350,9 +352,15 @@ async def buying_advice(
     active = summary["active_scenario"]
     best = summary["best"]
     context = summary["context"]
+    # A trigger of 0 turns the target off. It is not a price of nothing.
+    trigger = summary["trigger_ppl"]
+    target = trigger if trigger is not None and trigger > 0 else None
+    meaning = STATE_MEANINGS.get(summary["state"], STATE_MEANINGS["unknown"])
+    if summary["state"] == "wait" and target is None:
+        meaning = WAIT_WITHOUT_TARGET
     return {
         "state": summary["state"],
-        "state_meaning": STATE_MEANINGS.get(summary["state"], STATE_MEANINGS["unknown"]),
+        "state_meaning": meaning,
         "updated_at": summary["updated_at"],
         "order_by": summary["scenarios"].get(active, {}).get("order_by"),
         "run_out": _run_out(
@@ -363,7 +371,7 @@ async def buying_advice(
         ),
         "headroom_l": summary["headroom_l"],
         "min_order_l": await svc.get("buying.min_order_litres"),
-        "trigger_all_in_ppl": summary["trigger_ppl"],
+        "trigger_all_in_ppl": target,
         "best_quote": None
         if best is None
         else {
@@ -374,7 +382,7 @@ async def buying_advice(
             "all_in_ppl": best["ppl"],
             "ex_vat_ppl": best["ppl_effective"],
         },
-        "price_trend": _price_trend(summary["price_trend"]),
+        "price_trend": _price_trend(summary["price_trend"], target),
         "context": {
             "index_percentile_365d": context["index_percentile_365d"],
             "best_change_30d_ppl": context["best_change_30d"],

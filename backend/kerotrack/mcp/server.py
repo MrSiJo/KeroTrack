@@ -5,6 +5,7 @@ The SDK reads real annotations, so this module must not postpone them with a
 """
 
 import logging
+import reprlib
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
@@ -46,7 +47,11 @@ Rules for the answer:
 * When stale is true, tell the user that first, before any level.
 * Quote meaning and state_meaning as written.
 * For a run out date use only run_out: never work out a run out date from the usage rate.
-* null means unknown. Say so and never fill it in.
+* Run out means reaching the reserve (reserve_l), not an empty tank.
+* A null is never a zero and is never to be filled in. It means unknown unless meaning, \
+state_meaning or the tool's description says otherwise.
+* When beyond_horizon is true, a null run out date or order_by means the forecast does not \
+reach the reserve within the horizon. level_at_horizon_l is given only when beyond_horizon is true.
 * When truncated is true, or days_missing is above 0, say the answer is not complete.
 """
 
@@ -125,11 +130,12 @@ def _add_tools(server: MCPServer, state: State) -> None:
     async def get_buying_advice() -> dict[str, Any]:
         """Whether to order oil now, the date to order by, the best current
         quote, the room in the tank and the price trend. Use it for 'should I
-        order' and 'what does oil cost now'. ppl is pence per litre: all_in
-        has VAT, delivery and fees, ex_vat has no VAT. Totals are pounds. In
-        price_trend, current_inc_vat_ppl is a trend estimate that can differ
-        from the newest stored price, and includes VAT but not always delivery
-        and fees. projected_date is a rough guide, not a forecast.
+        order'. order_by is null when the forecast does not reach the reserve,
+        or none is stored. A null target means none is set. Totals are pounds,
+        ppl is pence per litre: all_in has VAT, delivery and fees, ex_vat has
+        no VAT. In price_trend, current_inc_vat_ppl is a trend estimate that
+        can differ from the newest stored price, and includes VAT but not
+        always delivery and fees. projected_date is a rough guide.
         """
         return await reads.buying_advice(
             state.session_factory, state.settings_service, now=local_now()
@@ -140,10 +146,11 @@ def _add_tools(server: MCPServer, state: State) -> None:
         """The latest stored forecast: weekly tank levels in litres, with run
         out and order by dates, for each scenario, and how the hybrid weather
         forecast compares with the current one. Use it for a level on a future
-        date or a colder winter. Levels past a run out date can fall below
-        zero, which only means empty. next_order_by exists for the normal
-        scenario only. In comparison.latest a null run out means none within
-        the 365 day horizon. mae and bias are litres.
+        date or a colder winter. Levels below zero only mean empty.
+        next_order_by is null outside the normal scenario, or when no second
+        order falls due. comparison.latest is null when the comparison is off
+        or has not run; inside it, a null run out means none within the 365 day
+        horizon. mae and bias are litres.
         """
         return await reads.forecast(state.session_factory, state.settings_service, now=local_now())
 
@@ -185,12 +192,13 @@ def _add_tools(server: MCPServer, state: State) -> None:
     @tool("Heating costs")
     async def get_costs() -> dict[str, Any]:
         """What the oil used has cost: the latest cost analysis, and every
-        period between two refills, newest first. Use it for running costs per
-        day, week, month or year; for what a delivery cost use get_refills.
-        Costs are pounds, ppl is pence per litre and consumption is litres.
-        Running costs are estimates: litres used times the stored price at the
-        time, normally without VAT. used_actual_cost 1 means the refill
-        figures come from a logged delivery, 0 that they are estimates.
+        finished period between two refills, newest first. Oil used since the
+        last delivery is not included. For what a delivery cost use
+        get_refills. Costs are pounds, ppl is pence per litre, consumption is
+        litres. Running costs are estimates: litres used times the stored price
+        at the time, normally without VAT. used_actual_cost 1 means the refill
+        figures come from a logged delivery, 0 that they are estimates. A zero
+        can mean no data.
         """
         return await reads.costs(state.session_factory, state.settings_service, now=local_now())
 
@@ -264,7 +272,10 @@ def _strict(model: type[BaseModel]) -> type[BaseModel]:
             unknown = sorted(set(data) - set(accepted)) if isinstance(data, dict) else []
             if unknown:
                 takes = f"accepts {', '.join(accepted)}" if accepted else "takes no arguments"
-                raise ValueError(f"Unknown argument {', '.join(unknown)}; this tool {takes}.")
+                # The names are the caller's text: escape, shorten and limit them.
+                names = ", ".join(map(reprlib.repr, unknown[:3]))
+                more = f" and {len(unknown) - 3} more" if len(unknown) > 3 else ""
+                raise ValueError(f"Unknown argument {names}{more}; this tool {takes}.")
             return data
 
     return StrictArguments
@@ -283,10 +294,12 @@ class _PlainErrors(MCPServer):
             # The SDK logs this type as an error, with the traceback of its cause.
             raise UnexpectedToolError(UNEXPECTED) from cause
         except ToolError as exc:
+            tool = self._tool_manager.get_tool(name)
+            if tool is None:
+                raise ToolError(f"Unknown tool {reprlib.repr(name)}.") from exc
             cause = exc.__cause__
             if not isinstance(cause, ValidationError):
                 raise
-            tool = self._tool_manager.get_tool(name)
             raise ToolError(_bad_argument(cause, tool.parameters["properties"])) from cause
 
 

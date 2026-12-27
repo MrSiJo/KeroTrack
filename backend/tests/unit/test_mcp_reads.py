@@ -452,12 +452,44 @@ async def test_since_refill_needs_a_known_refill(sf, seeded_settings) -> None:
     ],
 )
 async def test_state_meanings(sf, seeded_settings, state, meaning) -> None:
+    await seeded_settings.set("buying.trigger_ppl", 58.5)
     await add(sf, BuyingState(id=1, state=state, updated_at="2026-12-27 07:00:00"))
 
     out = await reads.buying_advice(sf, seeded_settings, now=NOW)
 
     assert (out["state"], out["state_meaning"]) == (state, meaning)
     assert out["updated_at"] == "2026-12-27 07:00:00"
+
+
+@pytest.mark.parametrize("with_prices", [False, True])
+@pytest.mark.parametrize(
+    ("trigger", "target", "meaning"),
+    [
+        (0, None, "There is room and no deadline, but no target price is set."),
+        (58.5, 58.5, "There is room and no deadline, but the price is above the target."),
+    ],
+)
+async def test_target_price(sf, seeded_settings, trigger, target, meaning, with_prices) -> None:
+    """A trigger of 0 means no target is set, so it must not look like a price."""
+    await seeded_settings.set("buying.trigger_ppl", trigger)
+    await add(sf, BuyingState(id=1, state="wait", updated_at="2026-12-27 07:00:00"))
+    if with_prices:
+        await add(sf, reading(NOW - timedelta(minutes=30), 500.0, current_ppl=70.0))
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["trigger_all_in_ppl"] == target
+    assert out["price_trend"]["target_all_in_ppl"] == target
+    assert out["state_meaning"] == meaning
+
+
+async def test_no_target_changes_only_wait(sf, seeded_settings) -> None:
+    await seeded_settings.set("buying.trigger_ppl", 0)
+    await add(sf, BuyingState(id=1, state="deadline", updated_at="2026-12-27 07:00:00"))
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["state_meaning"] == "The order by date is close."
 
 
 async def test_buying_advice_prices(sf, seeded_settings) -> None:
