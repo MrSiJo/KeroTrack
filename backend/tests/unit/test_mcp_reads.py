@@ -550,6 +550,66 @@ async def test_refill_after_the_analysis(sf, seeded_settings, logged, flagged, k
     assert usage["analysed_at"] == "2026-12-20 06:00:00"
 
 
+# The analysis in these cases read up to 20 December 05:30 and counted 45 days,
+# so from a refill between 4 and 5 November.
+@pytest.mark.parametrize(
+    ("logs", "flags", "known"),
+    [
+        # A newer delivery the sensor saw but nobody logged.
+        (["2026-11-05 05:00:00"], ["2026-12-15 10:00:00"], False),
+        # The delivery it counted from, logged only after the analysis.
+        (["2026-11-08 12:00:00"], ["2026-11-05 05:00:00"], True),
+        # The sensor saw the counted delivery days after its logged date.
+        (["2026-11-05 05:00:00"], ["2026-11-11 10:00:00"], True),
+        (["2026-11-05 05:00:00"], ["2026-11-12 05:00:00"], True),  # exactly 7 days
+        (["2026-11-05 05:00:00"], ["2026-11-12 05:00:01"], False),
+        # Two log entries are two deliveries, however close.
+        (["2026-11-05 05:00:00", "2026-11-08 12:00:00"], [], False),
+        # One record pairs with one other, not with every one nearby.
+        (["2026-11-05 05:00:00"], ["2026-11-05 05:10:00", "2026-11-11 10:00:00"], False),
+        (["2026-11-08 12:00:00", "2026-11-11 12:00:00"], ["2026-11-05 05:00:00"], False),
+        # The late log does not hide a third, newer delivery.
+        (["2026-11-08 12:00:00"], ["2026-11-05 05:00:00", "2026-12-15 10:00:00"], False),
+    ],
+)
+async def test_a_log_and_a_flag_can_be_one_delivery(
+    sf, seeded_settings, logs, flags, known
+) -> None:
+    await add(
+        sf,
+        analysis(
+            latest_reading_date="2026-12-20 05:30:00",
+            latest_analysis_date="2026-12-20 06:00:00",
+            days_since_refill=45,
+        ),
+        *(ActualRefillCost(refill_date=logged) for logged in logs),
+        *(
+            reading(datetime.fromisoformat(flagged), 1100.0, refill_detected="y")
+            for flagged in flags
+        ),
+    )
+
+    usage = (await get_status(sf, seeded_settings))["usage"]
+
+    expected = (81.5, 45) if known else (None, None)
+    assert (usage["since_refill_l"], usage["days_since_refill"]) == expected
+
+
+@pytest.mark.parametrize("flagged", ["2026-12-20 05:30:00", "2026-12-21 10:00:00"])
+async def test_delivery_logged_before_it_came(sf, seeded_settings, flagged) -> None:
+    # The analysis counted from the logged date, but its litres predate the fill.
+    await add(
+        sf,
+        analysis(latest_reading_date="2026-12-20 05:30:00", days_since_refill=3),
+        ActualRefillCost(refill_date="2026-12-17 00:00:00"),
+        reading(datetime.fromisoformat(flagged), 1100.0, refill_detected="y"),
+    )
+
+    usage = (await get_status(sf, seeded_settings))["usage"]
+
+    assert (usage["since_refill_l"], usage["days_since_refill"]) == (None, None)
+
+
 async def test_noise_is_not_a_refill_after_the_analysis(sf, seeded_settings) -> None:
     await add(
         sf,

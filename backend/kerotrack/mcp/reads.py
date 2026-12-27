@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from kerotrack.analysis.cost import SENSOR_FLAG_MANUAL_EXCLUSION
 from kerotrack.analysis.nest_model import daily_heating_hours
 from kerotrack.buying.service import FRESH_HOURS, build_summary
 from kerotrack.clock import CANONICAL_FORMAT, parse_local
@@ -297,25 +298,44 @@ async def _missed_refill(session: AsyncSession, analysis: AnalysisResult, now: d
     read_to = parse_local(analysis.latest_reading_date)
     if read_to is None or analysis.days_since_refill is None:
         return True
-    # The analysis never counts from its own last reading.
-    flagged = await session.scalar(
-        select(func.max(Reading.date)).where(
+    # It counted whole days, so its refill lies in the day up to this moment.
+    counted_to = read_to - analysis.days_since_refill * DAY
+    counted_from = counted_to - DAY
+    flag_dates = await session.scalars(
+        select(Reading.date).where(
             trusted_readings_clause(),
             Reading.refill_detected == "y",
-            Reading.date >= analysis.latest_reading_date,
+            Reading.date > counted_from.strftime(CANONICAL_FORMAT),
         )
     )
-    # It counted whole days, so its refill is no later than this. A delivery
-    # is often logged days after it came, so a later one may be older than
-    # the analysis. One dated in the future has not happened.
-    counted = (read_to - analysis.days_since_refill * DAY).strftime(CANONICAL_FORMAT)
-    logged = await session.scalar(
-        select(func.max(ActualRefillCost.refill_date)).where(
-            ActualRefillCost.refill_date > counted,
-            ActualRefillCost.refill_date <= now.strftime(CANONICAL_FORMAT),
-        )
-    )
-    return flagged is not None or logged is not None
+    log_dates = await session.scalars(select(ActualRefillCost.refill_date))
+
+    def known(dates: Iterable[str]) -> list[datetime]:
+        # One dated in the future has not happened.
+        found = (parse_local(d) for d in dates)
+        return [d for d in found if d is not None and counted_from < d <= now]
+
+    flags, logs = known(flag_dates), known(log_dates)
+
+    # Its litres cannot include a fill at or after its last reading.
+    if any(flag >= read_to for flag in flags):
+        return True
+
+    def has_newer(records: list[datetime], other_kind: list[datetime]) -> bool:
+        newer = sorted(d for d in records if d > counted_to)
+        # A delivery is often logged days before or after the sensor saw it, so
+        # a log and a flag this close are one delivery, as in the cost periods.
+        # That pairs one log with one flag: any more are other deliveries.
+        if newer and len(newer) == len(records):
+            first = newer[0]
+            if any(
+                other <= counted_to and first - other <= SENSOR_FLAG_MANUAL_EXCLUSION
+                for other in other_kind
+            ):
+                newer.pop(0)
+        return bool(newer)
+
+    return has_newer(flags, logs) or has_newer(logs, flags)
 
 
 async def status(
