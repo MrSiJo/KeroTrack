@@ -7,101 +7,30 @@ import os
 import secrets
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from kerotrack.mcp.tokens import TokenStore
+from tests.api.mcp_helpers import (  # noqa: F401
+    INITIALIZE,
+    call,
+    mcp_client,
+    mcp_headers,
+    start,
+    token,
+    token_file,
+)
 
 PATHS = ["/mcp", "/mcp/"]
-INITIALIZE = {
-    "jsonrpc": "2.0",
-    "id": 1,
-    "method": "initialize",
-    "params": {
-        "protocolVersion": "2025-06-18",
-        "capabilities": {},
-        "clientInfo": {"name": "test", "version": "1"},
-    },
-}
-
-
-def _headers(token: str | None = None, **extra: str) -> dict[str, str]:
-    headers = {"Accept": "application/json, text/event-stream", **extra}
-    if token is not None:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
-
-def call(client: TestClient, token: str, tool: str, args: dict) -> dict:
-    """Call one tool and return the JSON-RPC result."""
-    resp = client.post(
-        "/mcp",
-        headers=_headers(token),
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": tool, "arguments": args},
-        },
-    )
-    assert resp.status_code == 200, resp.text
-    return resp.json()["result"]
 
 
 def _assert_refused(resp) -> None:
     assert resp.status_code == 401
     assert resp.json() == {"error": "unauthorized"}
     assert resp.headers["www-authenticate"] == 'Bearer realm="mcp"'
-
-
-@pytest.fixture
-def start(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> Iterator[Callable[..., TestClient]]:
-    """Start the app with the given environment variables on top of the basics."""
-    from kerotrack.bootstrap import reset_bootstrap_cache
-    from kerotrack.main import create_app
-
-    with ExitStack() as stack:
-
-        def _start(*, root_path: str = "", **env: str) -> TestClient:
-            db = tmp_path / "mcp.db"
-            monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db.as_posix()}")
-            monkeypatch.setenv("APP_SECRET_KEY", "0" * 64)
-            monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
-            for name in ("MCP_TOKEN_FILE", "MCP_SERVER_NAME", "MCP_ALLOWED_HOSTS"):
-                monkeypatch.delenv(name, raising=False)
-            for name, value in env.items():
-                monkeypatch.setenv(name, value)
-            reset_bootstrap_cache()
-            stack.callback(reset_bootstrap_cache)
-            app = create_app()
-            app.state.limiter.enabled = False
-            stack.callback(setattr, app.state.limiter, "enabled", True)
-            return stack.enter_context(TestClient(app, root_path=root_path))
-
-        yield _start
-
-
-@pytest.fixture
-def token_file(tmp_path: Path) -> Path:
-    return tmp_path / "tokens.json"
-
-
-@pytest.fixture
-def token(token_file: Path) -> str:
-    return TokenStore(token_file, "kerotrack").add("test")
-
-
-@pytest.fixture
-def mcp_client(
-    start: Callable[..., TestClient], token_file: Path, token: str
-) -> tuple[TestClient, str]:
-    return start(MCP_TOKEN_FILE=str(token_file)), token
 
 
 # ------------------------------------------------------------------ MCP is off
@@ -139,7 +68,7 @@ def test_sdk_is_not_imported_when_off(tmp_path: Path) -> None:
 def test_requires_token(mcp_client: tuple[TestClient, str], path: str) -> None:
     client, _ = mcp_client
     for value in (None, "Basic x", "Bearer", "Bearer wrong"):
-        headers = _headers() if value is None else _headers(Authorization=value)
+        headers = mcp_headers() if value is None else mcp_headers(Authorization=value)
         _assert_refused(client.post(path, headers=headers, json=INITIALIZE))
         _assert_refused(client.get(path, headers=headers))
 
@@ -157,7 +86,7 @@ def test_only_post_is_served(
 ) -> None:
     """A GET would open an event stream that never ends and holds up a stop."""
     client, token = mcp_client
-    resp = client.request(method, path, headers=_headers(token))
+    resp = client.request(method, path, headers=mcp_headers(token))
     assert resp.status_code == 405
     assert resp.headers["allow"] == "POST"
     if method != "HEAD":
@@ -199,7 +128,7 @@ def test_scheme_is_case_insensitive(
     mcp_client: tuple[TestClient, str], scheme: str
 ) -> None:
     client, token = mcp_client
-    headers = _headers(Authorization=f"{scheme} {token}")
+    headers = mcp_headers(Authorization=f"{scheme} {token}")
     assert client.post("/mcp", headers=headers, json=INITIALIZE).status_code == 200
 
 
@@ -215,7 +144,7 @@ def test_failing_check_is_refused_and_never_logs_the_token(
 
     monkeypatch.setattr(TokenStore, "verify", boom)
     with caplog.at_level(logging.DEBUG):
-        resp = client.post("/mcp", headers=_headers(token), json=INITIALIZE)
+        resp = client.post("/mcp", headers=mcp_headers(token), json=INITIALIZE)
     _assert_refused(resp)
     assert "RuntimeError" in caplog.text
     assert token not in caplog.text
@@ -228,14 +157,14 @@ def test_session_cookie_is_not_enough(mcp_client: tuple[TestClient, str]) -> Non
     client.post("/api/setup", json=body)
     assert client.post("/api/auth/login", json=body).status_code == 200
     assert client.get("/api/auth/me").status_code == 200
-    _assert_refused(client.post("/mcp", headers=_headers(), json=INITIALIZE))
+    _assert_refused(client.post("/mcp", headers=mcp_headers(), json=INITIALIZE))
 
 
 def test_missing_token_file_is_401(
     start: Callable[..., TestClient], tmp_path: Path
 ) -> None:
     client = start(MCP_TOKEN_FILE=str(tmp_path / "absent.json"))
-    _assert_refused(client.post("/mcp", headers=_headers("x"), json=INITIALIZE))
+    _assert_refused(client.post("/mcp", headers=mcp_headers("x"), json=INITIALIZE))
 
 
 def test_revoked_token_stops_at_once(
@@ -244,14 +173,14 @@ def test_revoked_token_stops_at_once(
     client, token = mcp_client
     assert not call(client, token, "get_status", {}).get("isError")
     TokenStore(token_file, "kerotrack").revoke("test")
-    _assert_refused(client.post("/mcp", headers=_headers(token), json=INITIALIZE))
+    _assert_refused(client.post("/mcp", headers=mcp_headers(token), json=INITIALIZE))
 
 
 def test_token_scope_uses_the_configured_name(
     start: Callable[..., TestClient], token_file: Path, token: str
 ) -> None:
     client = start(MCP_TOKEN_FILE=str(token_file), MCP_SERVER_NAME="other")
-    _assert_refused(client.post("/mcp", headers=_headers(token), json=INITIALIZE))
+    _assert_refused(client.post("/mcp", headers=mcp_headers(token), json=INITIALIZE))
 
 
 # -------------------------------------------------------------- other spellings
@@ -262,7 +191,7 @@ def test_encoded_spellings_are_gated(
     mcp_client: tuple[TestClient, str], path: str
 ) -> None:
     client, _ = mcp_client
-    _assert_refused(client.post(path, headers=_headers(), json=INITIALIZE))
+    _assert_refused(client.post(path, headers=mcp_headers(), json=INITIALIZE))
 
 
 @pytest.mark.parametrize(
@@ -272,7 +201,7 @@ def test_other_spellings_do_not_exist(
     mcp_client: tuple[TestClient, str], path: str
 ) -> None:
     client, token = mcp_client
-    resp = client.post(path, headers=_headers(token), json=INITIALIZE)
+    resp = client.post(path, headers=mcp_headers(token), json=INITIALIZE)
     assert resp.status_code == 404
 
 
@@ -300,9 +229,9 @@ def test_root_path_is_no_way_round(
     with_token: int,
 ) -> None:
     client = start(root_path=root_path, MCP_TOKEN_FILE=str(token_file))
-    resp = client.post(path, headers=_headers(), json=INITIALIZE)
+    resp = client.post(path, headers=mcp_headers(), json=INITIALIZE)
     assert resp.status_code == without
-    resp = client.post(path, headers=_headers(token), json=INITIALIZE)
+    resp = client.post(path, headers=mcp_headers(token), json=INITIALIZE)
     assert resp.status_code == with_token
 
 
@@ -320,7 +249,7 @@ def test_other_routes_untouched(mcp_client: tuple[TestClient, str]) -> None:
 def test_initialize(mcp_client: tuple[TestClient, str], path: str) -> None:
     client, token = mcp_client
     resp = client.post(
-        path, headers=_headers(token), json=INITIALIZE, follow_redirects=False
+        path, headers=mcp_headers(token), json=INITIALIZE, follow_redirects=False
     )
     assert resp.status_code == 200
     assert resp.json()["result"]["serverInfo"]["name"] == "kerotrack"
@@ -332,7 +261,7 @@ def test_host_allowlist(
     client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="oil.example")
 
     def post(host: str, tok: str | None) -> int:
-        headers = _headers(tok, Host=host)
+        headers = mcp_headers(tok, Host=host)
         return client.post("/mcp", headers=headers, json=INITIALIZE).status_code
 
     assert post("oil.example", token) == 200
@@ -350,7 +279,7 @@ def test_host_allowlist_takes_a_comma_list(
         MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS=" a.example , ,b.example,"
     )
     for host, status in (("a.example", 200), ("b.example:1", 200), ("", 421)):
-        headers = _headers(token, Host=host)
+        headers = mcp_headers(token, Host=host)
         resp = client.post("/mcp", headers=headers, json=INITIALIZE)
         assert resp.status_code == status, host
 
@@ -360,7 +289,7 @@ def test_host_allowlist_ignores_case(
 ) -> None:
     client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="Oil.Example")
     for host in ("oil.example", "OIL.example", "OIL.example:8840"):
-        headers = _headers(token, Host=host)
+        headers = mcp_headers(token, Host=host)
         resp = client.post("/mcp", headers=headers, json=INITIALIZE)
         assert resp.status_code == 200, host
 
@@ -377,7 +306,7 @@ def test_blank_host_allowlist_counts_as_empty(
     start: Callable[..., TestClient], token_file: Path, token: str
 ) -> None:
     client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="  ")
-    resp = client.post("/mcp", headers=_headers(token), json=INITIALIZE)
+    resp = client.post("/mcp", headers=mcp_headers(token), json=INITIALIZE)
     assert resp.status_code == 200
 
 
@@ -385,7 +314,7 @@ def test_empty_host_allowlist_accepts_any_host(
     mcp_client: tuple[TestClient, str],
 ) -> None:
     client, token = mcp_client
-    resp = client.post("/mcp", headers=_headers(token), json=INITIALIZE)
+    resp = client.post("/mcp", headers=mcp_headers(token), json=INITIALIZE)
     assert resp.request.headers["host"] == "testserver"
     assert resp.status_code == 200
 
@@ -394,7 +323,7 @@ def test_subscriptions_are_refused(mcp_client: tuple[TestClient, str]) -> None:
     """The newer protocol answers this with a stream that never ends."""
     client, token = mcp_client
     version = "2026-07-28"
-    headers = _headers(token)
+    headers = mcp_headers(token)
     headers |= {
         "MCP-Protocol-Version": version,
         "Mcp-Method": "subscriptions/listen",

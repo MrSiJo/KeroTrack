@@ -5,13 +5,77 @@ The SDK reads real annotations, so this module must not postpone them with a
 """
 
 import logging
-from typing import Any
+from collections.abc import Callable
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel, ConfigDict, model_validator
+from mcp_types import ToolAnnotations
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 from starlette.applications import Starlette
 from starlette.datastructures import State
+
+from kerotrack.clock import local_now
+from kerotrack.mcp import reads
+
+UNEXPECTED = "KeroTrack could not read that. The API log has the details."
+
+INSTRUCTIONS = """\
+KeroTrack watches a home heating oil tank. Every tool only reads stored data.
+
+Which tool to use:
+* 'how much oil is left', 'when does it run out', 'is the sensor working' -> get_status
+* 'should I order', 'by when', 'what is the best price now' -> get_buying_advice
+* 'what will the level be in March', 'what if the winter is cold' -> get_forecast
+* 'how have prices moved', 'which supplier is cheaper' -> get_quotes
+* 'how much oil did we use last week' -> get_usage
+* 'what does heating cost us' -> get_costs
+* 'when was the last delivery', 'what did it cost' -> get_refills
+* 'how long was the heating on', 'how cold was it' -> get_heating
+
+Rules for the answer:
+* Levels come from an ultrasonic sensor and are estimates.
+* When stale is true, tell the user that first, before any level.
+* Quote meaning and state_meaning as written.
+* For a run out date use only run_out: never work out a run out date from the usage rate.
+* null means unknown. Say so and never fill it in.
+* When truncated is true, or days_missing is above 0, say the answer is not complete.
+"""
+
+
+def _not_bool(value: Any) -> Any:
+    # Pydantic would read true as the number 1.
+    if isinstance(value, bool):
+        raise ValueError("not a number")
+    return value
+
+
+Days = Annotated[
+    int,
+    Field(ge=1, le=reads.MAX_DAYS, description="How many days back to look."),
+    BeforeValidator(_not_bool),
+]
+QuoteDays = Annotated[
+    int,
+    Field(ge=1, le=reads.MAX_QUOTE_DAYS, description="How many days back to look."),
+    BeforeValidator(_not_bool),
+]
+Group = Annotated[
+    Literal["day", "week", "month"],
+    Field(description="Length of each period. A week starts on Monday."),
+]
+Supplier = Annotated[
+    str | None,
+    Field(description="Only this supplier: the full name as quotes show it, in any case."),
+]
 
 
 def build_server(state: State) -> MCPServer:
@@ -21,15 +85,138 @@ def build_server(state: State) -> MCPServer:
     it is called and never while the server is being built.
     """
     server = _new_server()
-
-    @server.tool()
-    def get_status() -> dict[str, Any]:
-        """Oil level now and how fresh the reading is."""
-        return {}
-
+    _add_tools(server, state)
     # Last, because it changes only the tools that are already registered.
     refuse_unknown_arguments(server)
     return server
+
+
+def _add_tools(server: MCPServer, state: State) -> None:
+    """Register the eight tools. Each docstring is what a model reads to choose."""
+
+    def tool(title: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+            return server.tool(
+                title=title,
+                description=" ".join((fn.__doc__ or "").split()),
+                annotations=ToolAnnotations(read_only_hint=True),
+            )(fn)
+
+        return register
+
+    @tool("Tank status")
+    async def get_status() -> dict[str, Any]:
+        """How much oil is in the tank now, how fresh that is, when it runs
+        out, the recent rate of use, and any leak or refill flag. Use it first
+        for any question about now. level.litres is smoothed over 24 hours;
+        raw_litres is the last trusted reading. stale is null when there is no
+        reading or the limit is off. usage is a model estimate in litres per
+        day: for measured use call get_usage.
+        """
+        return await reads.status(
+            state.session_factory,
+            state.settings_service,
+            now=local_now(),
+            mqtt_connected=bool(getattr(state.mqtt, "connected", False)),
+            scheduler_running=bool(getattr(state.scheduler, "running", False)),
+        )
+
+    @tool("Buying advice")
+    async def get_buying_advice() -> dict[str, Any]:
+        """Whether to order oil now, the date to order by, the best current
+        quote, the room in the tank and the price trend. Use it for 'should I
+        order' and 'what does oil cost now'. ppl is pence per litre: all_in
+        has VAT, delivery and fees, ex_vat has no VAT. Totals are pounds. In
+        price_trend, current_inc_vat_ppl is a trend estimate that can differ
+        from the newest stored price, and includes VAT but not always delivery
+        and fees. projected_date is a rough guide, not a forecast.
+        """
+        return await reads.buying_advice(
+            state.session_factory, state.settings_service, now=local_now()
+        )
+
+    @tool("Level forecast")
+    async def get_forecast() -> dict[str, Any]:
+        """The latest stored forecast: weekly tank levels in litres, with run
+        out and order by dates, for each scenario, and how the hybrid weather
+        forecast compares with the current one. Use it for a level on a future
+        date or a colder winter. Levels past a run out date can fall below
+        zero, which only means empty. next_order_by exists for the normal
+        scenario only. In comparison.latest a null run out means none within
+        the 365 day horizon. mae and bias are litres.
+        """
+        return await reads.forecast(state.session_factory, state.settings_service, now=local_now())
+
+    @tool("Quote history")
+    async def get_quotes(days: QuoteDays = 30, supplier: Supplier = None) -> dict[str, Any]:
+        """Past supplier quotes, newest first. Use it for price history or to
+        compare suppliers; for the best price now use get_buying_advice.
+        Covers that many complete days and today so far, 500 quotes at most:
+        truncated is true when older ones were left out. Totals and fees are
+        pounds. all_in_ppl is pence per litre with VAT, delivery and fees;
+        ex_vat_ppl is the same without VAT.
+        """
+        return await reads.quotes(
+            state.session_factory,
+            state.settings_service,
+            now=local_now(),
+            days=days,
+            supplier=supplier,
+        )
+
+    @tool("Oil used")
+    async def get_usage(days: Days = 30, group: Group = "day") -> dict[str, Any]:
+        """Litres of oil used per day, week or month, measured from tank
+        levels, oldest first. Use it for 'how much did we use'. Covers complete
+        days ending yesterday, never today. Days left out are refill days, gaps
+        in the readings and jumps too large to be use. They are counted in
+        days_missing and never filled in, so totals leave them out. The first
+        and last week or month can be partial. Small negative days are sensor
+        noise.
+        """
+        return await reads.usage(
+            state.session_factory,
+            state.settings_service,
+            now=local_now(),
+            days=days,
+            group=group,
+        )
+
+    @tool("Heating costs")
+    async def get_costs() -> dict[str, Any]:
+        """What the oil used has cost: the latest cost analysis, and every
+        period between two refills, newest first. Use it for running costs per
+        day, week, month or year; for what a delivery cost use get_refills.
+        Costs are pounds, ppl is pence per litre and consumption is litres.
+        Running costs are estimates: litres used times the stored price at the
+        time, normally without VAT. used_actual_cost 1 means the refill
+        figures come from a logged delivery, 0 that they are estimates.
+        """
+        return await reads.costs(state.session_factory, state.settings_service, now=local_now())
+
+    @tool("Deliveries")
+    async def get_refills() -> dict[str, Any]:
+        """Every oil delivery the user has logged, newest first: dates, litres,
+        pence per litre and total cost in pounds, as they were entered. Use it
+        for 'when did we last fill up' and 'what did we pay'. A delivery nobody
+        logged is not here, and a missing value is null.
+        """
+        return await reads.refills(state.session_factory, state.settings_service, now=local_now())
+
+    @tool("Heating hours and cold")
+    async def get_heating(days: Days = 30) -> dict[str, Any]:
+        """Heating hours per day, and degree days per month (higher is colder),
+        oldest first. Use it to see how much the heating ran or explain a
+        change in use. Days end yesterday; unknown days are left out. source
+        daily is measured, monthly is that month's total spread evenly, average
+        is an estimate from the same month in other years. Degree days cover
+        whole months, the current one up to today. days_counted is null for a
+        stored monthly total; one of 40 or less cannot be told apart from a
+        single day.
+        """
+        return await reads.heating(
+            state.session_factory, state.settings_service, now=local_now(), days=days
+        )
 
 
 def build_mcp_app(server: MCPServer, allowed_hosts: str) -> Starlette:
@@ -76,13 +263,46 @@ def _strict(model: type[BaseModel]) -> type[BaseModel]:
         def _name_the_unknown(cls, data: Any) -> Any:
             unknown = sorted(set(data) - set(accepted)) if isinstance(data, dict) else []
             if unknown:
-                raise ValueError(
-                    f"unknown argument {', '.join(unknown)}. "
-                    f"Accepted: {', '.join(accepted) or 'no arguments'}"
-                )
+                takes = f"accepts {', '.join(accepted)}" if accepted else "takes no arguments"
+                raise ValueError(f"Unknown argument {', '.join(unknown)}; this tool {takes}.")
             return data
 
     return StrictArguments
+
+
+class _PlainErrors(MCPServer):
+    """Every failed call reaches the client as one plain sentence."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError as exc:
+            cause = exc.__cause__
+            if isinstance(cause, reads.ReadError):
+                raise ToolError(str(cause)) from cause
+            # The SDK logs this type as an error, with the traceback of its cause.
+            raise UnexpectedToolError(UNEXPECTED) from cause
+        except ToolError as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, ValidationError):
+                raise
+            tool = self._tool_manager.get_tool(name)
+            raise ToolError(_bad_argument(cause, tool.parameters["properties"])) from cause
+
+
+def _bad_argument(exc: ValidationError, properties: dict[str, Any]) -> str:
+    """Say what the first refused argument accepts, from the tool's own schema."""
+    error = exc.errors()[0]
+    if not error["loc"]:
+        return str(error["ctx"]["error"])  # the sentence about an unknown name
+    name = str(error["loc"][0])
+    schema = properties[name]
+    if "enum" in schema:
+        *others, last = schema["enum"]
+        return f"{name} must be {', '.join(others)} or {last}."
+    if "minimum" in schema:
+        return f"{name} must be a whole number from {schema['minimum']} to {schema['maximum']}."
+    return f"{name} must be text."
 
 
 def _new_server() -> MCPServer:
@@ -96,7 +316,9 @@ def _new_server() -> MCPServer:
     try:
         # Subscriptions are answered with an event stream that never ends, which
         # would hold up a stop of the whole app.
-        return MCPServer("kerotrack", title="KeroTrack", subscriptions=False)
+        return _PlainErrors(
+            "kerotrack", title="KeroTrack", instructions=INSTRUCTIONS, subscriptions=False
+        )
     finally:
         root.handlers[:] = handlers
         root.setLevel(level)
