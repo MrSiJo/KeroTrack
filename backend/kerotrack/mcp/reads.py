@@ -51,6 +51,81 @@ STATE_MEANINGS = {
     "unknown": "There is not enough recent price data to say.",
 }
 
+# Only the columns named here are ever returned, so a column added to a table
+# later stays private until someone lists it. References and free text notes
+# are left out on purpose.
+COST_COLUMNS = (
+    "analysis_date",
+    "latest_period_start",
+    "latest_period_end",
+    "latest_period_days",
+    "latest_refill_amount",
+    "latest_refill_cost",
+    "latest_refill_ppl",
+    "latest_total_consumption",
+    "latest_total_cost",
+    "latest_daily_cost",
+    "latest_weekly_cost",
+    "latest_monthly_cost",
+    "days_since_refill",
+    "days_since_period_end",
+    "avg_period_cost",
+    "avg_period_consumption",
+    "avg_daily_cost",
+    "avg_weekly_cost",
+    "avg_monthly_cost",
+    "avg_annual_cost",
+    "avg_cost_per_hdd",
+    "avg_consumption_per_hdd",
+    "avg_cost_per_kwh",
+    "avg_daily_energy_kwh",
+    "avg_cost_per_heat_unit",
+    "total_refill_periods",
+    "percentage_with_actual_data",
+    "energy_efficiency",
+)
+PERIOD_COLUMNS = (
+    "start_date",
+    "end_date",
+    "days",
+    "total_consumption",
+    "average_ppl",
+    "total_cost",
+    "daily_cost",
+    "weekly_cost",
+    "monthly_cost",
+    "refill_amount_liters",
+    "refill_ppl",
+    "refill_cost",
+    "used_actual_cost",
+    "analysis_date",
+    "total_hdd",
+    "cost_per_hdd",
+    "consumption_per_hdd",
+)
+REFILL_COLUMNS = (
+    "refill_date",
+    "order_date",
+    "actual_volume_litres",
+    "actual_ppl",
+    "total_cost",
+    "entry_date",
+)
+# What ``_quotes`` needs to see, not what it returns.
+QUOTE_COLUMNS = (
+    "fetched_at",
+    "supplier",
+    "kind",
+    "litres",
+    "delivery_by",
+    "delivery_label",
+    "urgent",
+    "total_inc_vat",
+    "fees_inc_vat",
+    "ppl_effective",
+    "ok",
+)
+
 
 class ReadError(ValueError):
     """A bad argument. The message is written for the person asking."""
@@ -63,8 +138,8 @@ def _listed(items: list[Any], *, truncated: bool = False) -> dict[str, Any]:
     return {"items": items, "count": len(items), "truncated": truncated}
 
 
-def _columns(row: Any, *, without: tuple[str, ...] = ()) -> dict[str, Any]:
-    return {c: getattr(row, c) for c in row.__table__.columns.keys() if c not in without}
+def _columns(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
+    return {name: getattr(row, name) for name in names}
 
 
 def _round(value: float | None, digits: int) -> float | None:
@@ -132,6 +207,24 @@ def _run_out(
             meaning=f"The forecast does not reach the reserve within {HORIZON_DAYS} days.",
         )
     return out
+
+
+def _price_trend(trend: Mapping[str, Any]) -> dict[str, Any]:
+    """The trend with its price basis in the names.
+
+    The trend is stored prices with VAT added. Those include delivery and
+    fees only when they came from a supplier quote, so they are not called
+    all in. The target is the all in trigger.
+    """
+    return {
+        "status": trend["status"],
+        "peak_date": trend["peak_date"],
+        "peak_inc_vat_ppl": trend["peak_ppl"],
+        "current_inc_vat_ppl": trend["current_ppl"],
+        "weekly_change_inc_vat_ppl": trend["ppl_per_week"],
+        "projected_date": trend["projected_date"],
+        "target_all_in_ppl": trend["target_ppl"],
+    }
 
 
 def _quote(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -281,7 +374,7 @@ async def buying_advice(
             "all_in_ppl": best["ppl"],
             "ex_vat_ppl": best["ppl_effective"],
         },
-        "price_trend": summary["price_trend"],
+        "price_trend": _price_trend(summary["price_trend"]),
         "context": {
             "index_percentile_365d": context["index_percentile_365d"],
             "best_change_30d_ppl": context["best_change_30d"],
@@ -315,7 +408,11 @@ async def forecast(
         # Without a projection both would only be defaults.
         "active_scenario": summary["active_scenario"] if scenarios else None,
         "heating_model": summary["heating_model"] if scenarios else None,
-        "comparison": {k: v for k, v in compared.items() if k != "history"},
+        "comparison": {
+            "enabled": compared["enabled"],
+            "latest": compared["latest"],
+            "horizons": _listed(compared["horizons"]),
+        },
     }
 
 
@@ -330,7 +427,10 @@ async def quotes(
     """Supplier quotes, newest first: ``days`` complete days, and today so far."""
     _check_days(days, MAX_QUOTE_DAYS)
     first, _ = _window(now, days)
-    rows = [_columns(r) for r in reversed(await history(sf, since=_midnight(first, now)))]
+    rows = [
+        _columns(r, QUOTE_COLUMNS)
+        for r in reversed(await history(sf, since=_midnight(first, now)))
+    ]
     if supplier is not None:
         wanted = supplier.strip().casefold()
         rows = [r for r in rows if r["supplier"].casefold() == wanted]
@@ -402,9 +502,9 @@ async def costs(sf: async_sessionmaker, svc: SettingsService, *, now: datetime) 
             select(CostAnalysis).order_by(desc(CostAnalysis.analysis_date)).limit(1)
         )
         periods = await session.scalars(select(RefillPeriod).order_by(desc(RefillPeriod.end_date)))
-        items = [_columns(p, without=("refill_invoice",)) for p in periods]
+        items = [_columns(p, PERIOD_COLUMNS) for p in periods]
     return {
-        "latest": _columns(latest, without=("analysis_data",)) if latest is not None else None,
+        "latest": _columns(latest, COST_COLUMNS) if latest is not None else None,
         "periods": _listed(items),
     }
 
@@ -415,7 +515,7 @@ async def refills(sf: async_sessionmaker, svc: SettingsService, *, now: datetime
         rows = await session.scalars(
             select(ActualRefillCost).order_by(desc(ActualRefillCost.refill_date))
         )
-        return _listed([_columns(r, without=("invoice_ref", "order_ref")) for r in rows])
+        return _listed([_columns(r, REFILL_COLUMNS) for r in rows])
 
 
 async def _monthly_degree_days(

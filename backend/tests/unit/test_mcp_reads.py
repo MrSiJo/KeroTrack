@@ -21,7 +21,7 @@ from kerotrack.models.price_quote import PriceQuote
 from kerotrack.models.reading import Reading
 from kerotrack.models.refill import ActualRefillCost
 from kerotrack.models.refill_period import RefillPeriod
-from kerotrack.models.runway_projection import RunwayProjection
+from kerotrack.models.runway_projection import ForecastPair, RunwayProjection
 
 LONDON = ZoneInfo("Europe/London")
 NOW = datetime(2026, 12, 27, 13, 0, tzinfo=LONDON)
@@ -158,7 +158,7 @@ async def test_empty_database(sf, seeded_settings) -> None:
     assert out["usage"]["days_missing"] == 30
 
     lists = [d for d in walk(out) if "items" in d]
-    assert len(lists) == 7
+    assert len(lists) == 8
     for found in lists:
         assert found["count"] == 0
         assert found["items"] == []
@@ -179,9 +179,13 @@ async def test_private_fields_absent(sf, seeded_settings) -> None:
             actual_volume_litres=996.0,
             invoice_ref="INV-SECRET",
             order_ref="ORD-SECRET",
+            notes="NOTE-SECRET",
         ),
         RefillPeriod(
-            start_date="2026-01-01", end_date="2026-12-02", refill_invoice="INV-SECRET"
+            start_date="2026-01-01",
+            end_date="2026-12-02",
+            refill_invoice="INV-SECRET",
+            refill_notes="NOTE-SECRET",
         ),
         CostAnalysis(analysis_date="2026-12-27 07:00:00", analysis_data='{"x": "INV-SECRET"}'),
     )
@@ -197,6 +201,8 @@ async def test_private_fields_absent(sf, seeded_settings) -> None:
         "invoice_ref",
         "order_ref",
         "refill_invoice",
+        "notes",
+        "refill_notes",
         "postcode",
         "analysis_data",
         "estimated_days_remaining",
@@ -205,7 +211,7 @@ async def test_private_fields_absent(sf, seeded_settings) -> None:
         "remaining_date_empty_hdd",
     }
     text = json.dumps(out)
-    for secret in ("INV-SECRET", "ORD-SECRET", "ZZ99", "2028-11-26"):
+    for secret in ("INV-SECRET", "ORD-SECRET", "NOTE-SECRET", "ZZ99", "2028-11-26"):
         assert secret not in text
 
 
@@ -300,7 +306,53 @@ async def test_forecast_scenarios(sf, seeded_settings) -> None:
         "count": 2,
         "truncated": False,
     }
-    assert out["comparison"] == {"enabled": False, "latest": None, "horizons": []}
+    assert out["comparison"] == {
+        "enabled": False,
+        "latest": None,
+        "horizons": {"items": [], "count": 0, "truncated": False},
+    }
+
+
+async def test_forecast_comparison(sf, seeded_settings) -> None:
+    await seeded_settings.set(
+        "projection.hybrid",
+        {"installed": "2026-12-01", "latitude": 50, "longitude": 0},
+        source="cli",
+    )
+    snapshot = {
+        "date": "2026-12-20",
+        "mode": "weather",
+        "reason": None,
+        "current_run_out": None,
+        "hybrid_run_out": "2027-11-30",
+        "draws": {"7": [21.0, 24.5], "30": [90.0, 105.0], "90": [250.0, 280.0]},
+    }
+    await add(
+        sf,
+        ForecastPair(
+            day="2026-12-20", run_at="2026-12-20T07:00:00", snapshot=json.dumps(snapshot)
+        ),
+    )
+
+    compared = (await reads.forecast(sf, seeded_settings, now=NOW))["comparison"]
+
+    assert set(compared) == {"enabled", "latest", "horizons"}
+    assert compared["enabled"] is True
+    assert compared["latest"] == {
+        "date": "2026-12-20",
+        "mode": "weather",
+        "reason": None,
+        "current_run_out": None,
+        "hybrid_run_out": "2027-11-30",
+    }
+    horizons = compared["horizons"]
+    assert (horizons["count"], horizons["truncated"]) == (3, False)
+    assert [h["days"] for h in horizons["items"]] == [7, 30, 90]
+    week, month, _ = horizons["items"]
+    assert (week["current_l"], week["hybrid_l"]) == (21.0, 24.5)
+    # No readings, so the finished week cannot be scored. The month is not over.
+    assert (week["count"], week["pending"], week["excluded"]) == (0, 0, 1)
+    assert (month["count"], month["pending"], month["excluded"]) == (0, 1, 0)
 
 
 # --- status ---------------------------------------------------------------
@@ -437,8 +489,32 @@ async def test_buying_advice_prices(sf, seeded_settings) -> None:
         "best_change_30d_ppl": 5.0,
         "spread_today_ppl": 4.0,
     }
-    assert out["price_trend"]["status"] == "too_early"
     assert [q["supplier"] for q in out["quotes"]["items"]] == ["acme", "dear"]
+
+
+async def test_price_trend_names_its_basis(sf, seeded_settings) -> None:
+    await seeded_settings.set("buying.trigger_ppl", 58.5)
+    # Stored prices are ex VAT and fall by 0.2 a day from 70.
+    first = NOW - timedelta(days=20)
+    await add(
+        sf,
+        *(
+            reading(first + timedelta(days=i), 900.0, current_ppl=70.0 - 0.2 * i)
+            for i in range(21)
+        ),
+    )
+
+    trend = (await reads.buying_advice(sf, seeded_settings, now=NOW))["price_trend"]
+
+    assert trend == {
+        "status": "falling",
+        "peak_date": "2026-12-07",
+        "peak_inc_vat_ppl": 73.5,
+        "current_inc_vat_ppl": 69.3,
+        "weekly_change_inc_vat_ppl": -1.47,
+        "projected_date": "2027-02-16",
+        "target_all_in_ppl": 58.5,
+    }
 
 
 # --- quotes ---------------------------------------------------------------
@@ -543,6 +619,39 @@ async def test_usage_keeps_noise(sf, seeded_settings) -> None:
     assert out["total_l"] == 2.0
     assert out["avg_l_per_day"] == 1.0
     assert out["days_missing"] == 0
+
+
+async def test_usage_gap_in_the_window(sf, seeded_settings) -> None:
+    # No readings on 24 December.
+    rows = daily_levels(date(2026, 12, 22), [500, 497, 494, 491, 488])
+    await add(sf, *(r for r in rows if not r.date.startswith("2026-12-24")))
+
+    out = await reads.usage(sf, seeded_settings, now=NOW, days=4, group="week")
+
+    # The gap also costs the day after it, and the 6 litres are not spread out.
+    assert out["items"] == [
+        {"period": "2026-12-21", "used_l": 6.0, "days_counted": 2, "days_missing": 2}
+    ]
+    assert (out["total_l"], out["days_counted"], out["days_missing"]) == (6.0, 2, 2)
+
+
+async def test_usage_refill_known_only_from_the_log(sf, seeded_settings) -> None:
+    # A rise of 39 litres, small enough to pass as noise, and no sensor flag.
+    levels = [500, 497, 494, 491, 530, 527, 524, 521]
+    await add(
+        sf,
+        *daily_levels(date(2026, 12, 19), levels),
+        ActualRefillCost(refill_date="2026-12-23 10:00:00", actual_volume_litres=42.0),
+    )
+
+    out = await reads.usage(sf, seeded_settings, now=NOW, days=7, group="day")
+
+    assert [(i["period"], i["used_l"]) for i in out["items"]] == [
+        ("2026-12-20", 3.0),
+        ("2026-12-21", 3.0),
+        ("2026-12-26", 3.0),
+    ]
+    assert (out["total_l"], out["days_missing"]) == (9.0, 4)
 
 
 async def test_usage_window_is_complete_days(sf, seeded_settings) -> None:
