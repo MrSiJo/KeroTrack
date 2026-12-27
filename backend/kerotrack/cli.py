@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from sqlalchemy import delete, desc, select
@@ -15,6 +16,7 @@ from kerotrack.bootstrap import get_bootstrap, reset_bootstrap_cache
 from kerotrack.clock import ensure_canonical_timestamp
 from kerotrack.db import init_engine, session_factory
 from kerotrack.db_migrate import ensure_schema
+from kerotrack.mcp.tokens import TokenStore
 from kerotrack.migration.v1_to_v2 import migrate
 from kerotrack.models.refill import ActualRefillCost
 from kerotrack.settings.seeds import seed_defaults
@@ -489,6 +491,49 @@ async def _rebuild_costs(args: argparse.Namespace) -> int:
     return await _with_session(_do)
 
 
+# ----- MCP bearer tokens ----------------------------------------------
+
+
+def _with_token_store(action: Callable[[TokenStore], int]) -> int:
+    boot = get_bootstrap()
+    if not boot.mcp_token_file:
+        print("mcp-token: MCP_TOKEN_FILE is not set", file=sys.stderr)
+        return 2
+    try:
+        return action(TokenStore(boot.mcp_token_file, boot.mcp_server_name))
+    except (OSError, ValueError) as exc:
+        print(f"mcp-token: {exc}", file=sys.stderr)
+        return 2
+
+
+async def _mcp_token_add(args: argparse.Namespace) -> int:
+    def _do(store: TokenStore) -> int:
+        print(store.add(args.name, ttl_days=args.ttl_days))
+        return 0
+
+    return _with_token_store(_do)
+
+
+async def _mcp_token_list(_: argparse.Namespace) -> int:
+    def _do(store: TokenStore) -> int:
+        items = store.list()
+        print(json.dumps({"items": items, "count": len(items)}, indent=2, default=str))
+        return 0
+
+    return _with_token_store(_do)
+
+
+async def _mcp_token_revoke(args: argparse.Namespace) -> int:
+    def _do(store: TokenStore) -> int:
+        if not store.revoke(args.name):
+            print(f"mcp-token: no token named {args.name!r}", file=sys.stderr)
+            return 1
+        print(f"revoked {args.name}")
+        return 0
+
+    return _with_token_store(_do)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kerotrack")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -670,6 +715,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Persist deletion. Without this, prints a dry-run count only.",
     )
     prune_raw.set_defaults(func=_prune_raw)
+
+    mcp_token = sub.add_parser(
+        "mcp-token", help="Manage bearer tokens for the MCP endpoint"
+    )
+    token_sub = mcp_token.add_subparsers(dest="token_cmd", required=True)
+    token_add = token_sub.add_parser("add", help="Create a token and print it once")
+    token_add.add_argument("name")
+    token_add.add_argument(
+        "--ttl-days", type=int, help="Days until the token expires (default never)"
+    )
+    token_add.set_defaults(func=_mcp_token_add)
+    token_list = token_sub.add_parser("list", help="List tokens as JSON")
+    token_list.set_defaults(func=_mcp_token_list)
+    token_revoke = token_sub.add_parser("revoke", help="Remove a token")
+    token_revoke.add_argument("name")
+    token_revoke.set_defaults(func=_mcp_token_revoke)
 
     return parser
 

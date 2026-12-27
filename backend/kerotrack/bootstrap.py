@@ -47,6 +47,11 @@ class Bootstrap(BaseSettings):
     # the session cookie is `Secure`. Override to `false` for plain-HTTP
     # local dev or test rigs that drive the API over `http://`.
     session_cookie_secure: bool = True
+    # MCP endpoint. An empty token file path means MCP is off.
+    mcp_token_file: str = ""
+    mcp_server_name: str = "kerotrack"
+    # Comma list of accepted Host names. Empty turns the Host check off.
+    mcp_allowed_hosts: str = ""
 
     @field_validator("app_secret_key")
     @classmethod
