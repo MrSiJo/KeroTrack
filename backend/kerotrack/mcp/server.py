@@ -106,7 +106,14 @@ def _add_tools(server: MCPServer, state: State) -> None:
             return server.tool(
                 title=title,
                 description=" ".join((fn.__doc__ or "").split()),
-                annotations=ToolAnnotations(read_only_hint=True),
+                # All four, because a client takes a missing hint as the worst
+                # case: destructive, and reaching outside systems.
+                annotations=ToolAnnotations(
+                    read_only_hint=True,
+                    destructive_hint=False,
+                    idempotent_hint=True,
+                    open_world_hint=False,
+                ),
             )(fn)
 
         return register

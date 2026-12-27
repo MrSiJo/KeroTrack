@@ -115,7 +115,12 @@ def test_tool_list(mcp_client: Client) -> None:
         assert tool["title"], name
         assert 0 < len(tool["description"]) < 600, name
         assert "\n" not in tool["description"], name
-        assert tool["annotations"]["readOnlyHint"] is True, name
+        assert tool["annotations"] == {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        }, name
         assert tool["inputSchema"]["additionalProperties"] is False, name
         assert list(tool["inputSchema"]["properties"]) == ARGUMENTS[name], name
         assert "required" not in tool["inputSchema"], name
