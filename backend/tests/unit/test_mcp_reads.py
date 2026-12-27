@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from kerotrack.buying.service import FRESH_HOURS
 from kerotrack.mcp import reads
 from kerotrack.models.analysis_result import AnalysisResult
 from kerotrack.models.buying_state import BuyingState
@@ -28,6 +30,11 @@ NOW = datetime(2026, 12, 27, 13, 0, tzinfo=LONDON)
 TODAY = NOW.date()
 BEYOND = "The forecast does not reach the reserve within 365 days."
 NO_FORECAST = "No forecast has been stored yet."
+NO_TARGET = "There is room and no deadline, but no target price is set."
+NO_QUOTE = (
+    "There is room and no deadline, but no current supplier quote to compare with the target."
+)
+ABOVE_TARGET = "There is room and no deadline, but the price is above the target."
 
 
 def stamp(when: datetime) -> str:
@@ -140,7 +147,13 @@ async def test_empty_database(sf, seeded_settings) -> None:
     status = out["status"]
     assert status["level"] is None
     assert status["usage"] is None
-    assert status["flags"] == {"leak_detected": None, "refill_detected": None}
+    assert status["flags"] == {
+        "leak_detected": None,
+        "leak_seen_at": None,
+        "refill_detected": None,
+        "refill_seen_at": None,
+        "window_hours": 48,
+    }
     assert status["freshness"]["last_reading_at"] is None
     assert status["freshness"]["age_minutes"] is None
     assert status["freshness"]["stale"] is None
@@ -149,6 +162,7 @@ async def test_empty_database(sf, seeded_settings) -> None:
         assert run_out["beyond_horizon"] is None
         assert run_out["meaning"] == NO_FORECAST
     assert out["buying_advice"]["state"] == "unknown"
+    assert out["buying_advice"]["state_meaning"] == "The buying check has not run yet."
     assert out["forecast"]["scenarios"] == {}
     assert out["forecast"]["active_scenario"] is None
     assert out["forecast"]["heating_model"] is None
@@ -355,6 +369,28 @@ async def test_forecast_comparison(sf, seeded_settings) -> None:
     assert (month["count"], month["pending"], month["excluded"]) == (0, 1, 0)
 
 
+async def test_forecast_survives_a_broken_comparison(sf, seeded_settings, caplog) -> None:
+    await seeded_settings.set(
+        "projection.hybrid",
+        {"installed": "2026-12-01", "latitude": 50, "longitude": 0},
+        source="cli",
+    )
+    await add(
+        sf,
+        projection(),
+        ForecastPair(day="2026-12-20", run_at="2026-12-20T07:00:00", snapshot="not json"),
+    )
+    caplog.clear()
+
+    out = await reads.forecast(sf, seeded_settings, now=NOW)
+
+    assert out["comparison"] is None
+    assert out["scenarios"]["normal"]["weekly_levels"]["count"] == 2
+    (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.exc_info
+    assert "JSONDecodeError" in caplog.text
+
+
 # --- status ---------------------------------------------------------------
 
 
@@ -394,7 +430,48 @@ async def test_noisy_sensor(sf, seeded_settings) -> None:
     assert out["freshness"]["last_reading_at"] == "2026-12-27 12:50:00"
     assert out["level"]["trusted_reading_at"] == stamp(trusted)
     assert out["level"]["raw_litres"] == 900.0
-    assert out["flags"] == {"leak_detected": True, "refill_detected": False}
+    assert out["flags"]["leak_detected"] is True
+    assert out["flags"]["leak_seen_at"] == stamp(trusted)
+
+
+async def test_flags_cover_two_days(sf, seeded_settings) -> None:
+    """One later reading without the flag must not hide a leak."""
+    await add(
+        sf,
+        reading(NOW - timedelta(hours=48, seconds=1), 940.0, refill_detected="y"),
+        reading(NOW - timedelta(hours=48), 930.0, leak_detected="y"),
+        reading(NOW - timedelta(hours=1), 900.0, leak_detected="y"),
+        reading(NOW - timedelta(minutes=45), 990.0, refill_detected="y", raw_flags="noise_suppressed"),
+        reading(NOW - timedelta(minutes=30), 899.0),
+    )
+
+    assert (await get_status(sf, seeded_settings))["flags"] == {
+        "leak_detected": True,
+        "leak_seen_at": "2026-12-27 12:00:00",
+        # One is too old and one is noise.
+        "refill_detected": False,
+        "refill_seen_at": None,
+        "window_hours": 48,
+    }
+
+
+async def test_flags_unknown_without_a_recent_trusted_reading(sf, seeded_settings) -> None:
+    await add(
+        sf,
+        reading(NOW - timedelta(hours=49), 900.0, leak_detected="y"),
+        reading(NOW - timedelta(minutes=10), 580.0, raw_flags="noise_suppressed"),
+    )
+
+    out = await get_status(sf, seeded_settings)
+
+    assert out["level"]["raw_litres"] == 900.0
+    assert out["flags"] == {
+        "leak_detected": None,
+        "leak_seen_at": None,
+        "refill_detected": None,
+        "refill_seen_at": None,
+        "window_hours": 48,
+    }
 
 
 @pytest.mark.parametrize(
@@ -437,6 +514,52 @@ async def test_since_refill_needs_a_known_refill(sf, seeded_settings) -> None:
     }
 
 
+# The analysis in these cases read up to 20 December 05:30 and counted 18 days,
+# so from a refill between 1 and 2 December.
+@pytest.mark.parametrize(
+    ("logged", "flagged", "known"),
+    [
+        ("2026-12-02 05:00:00", None, True),
+        ("2026-12-02 00:00:00", "2026-12-02 14:00:00", True),  # one delivery, twice
+        ("2026-12-22 10:00:00", None, False),
+        ("2026-12-19 10:00:00", None, False),  # logged only after the analysis
+        ("2027-01-05 10:00:00", None, True),  # has not happened yet
+        (None, "2026-12-22 10:00:00", False),
+        (None, "2026-12-20 05:30:00", False),  # the analysis skips its last reading
+    ],
+)
+async def test_refill_after_the_analysis(sf, seeded_settings, logged, flagged, known) -> None:
+    await add(
+        sf,
+        analysis(
+            latest_reading_date="2026-12-20 05:30:00",
+            latest_analysis_date="2026-12-20 06:00:00",
+            days_since_refill=18,
+        ),
+    )
+    if logged:
+        await add(sf, ActualRefillCost(refill_date=logged))
+    if flagged:
+        await add(sf, reading(datetime.fromisoformat(flagged), 1100.0, refill_detected="y"))
+
+    usage = (await get_status(sf, seeded_settings))["usage"]
+
+    expected = (81.5, 18) if known else (None, None)
+    assert (usage["since_refill_l"], usage["days_since_refill"]) == expected
+    assert usage["avg_l_per_day"] == 3.26
+    assert usage["analysed_at"] == "2026-12-20 06:00:00"
+
+
+async def test_noise_is_not_a_refill_after_the_analysis(sf, seeded_settings) -> None:
+    await add(
+        sf,
+        analysis(latest_reading_date="2026-12-20 05:30:00"),
+        reading(NOW, 1100.0, refill_detected="y", raw_flags="noise_suppressed"),
+    )
+
+    assert (await get_status(sf, seeded_settings))["usage"]["days_since_refill"] == 25
+
+
 # --- buying advice --------------------------------------------------------
 
 
@@ -447,13 +570,17 @@ async def test_since_refill_needs_a_known_refill(sf, seeded_settings) -> None:
         ("overdue", "The order by date has passed."),
         ("deadline", "The order by date is close."),
         ("buy_now", "The best quote is at or below the target price."),
-        ("wait", "There is room and no deadline, but the price is above the target."),
-        ("unknown", "There is not enough recent price data to say."),
+        ("wait", ABOVE_TARGET),
+        ("unknown", "There is no trusted tank level to work from."),
     ],
 )
 async def test_state_meanings(sf, seeded_settings, state, meaning) -> None:
     await seeded_settings.set("buying.trigger_ppl", 58.5)
-    await add(sf, BuyingState(id=1, state=state, updated_at="2026-12-27 07:00:00"))
+    await add(
+        sf,
+        BuyingState(id=1, state=state, updated_at="2026-12-27 07:00:00"),
+        quote(NOW - timedelta(hours=6)),
+    )
 
     out = await reads.buying_advice(sf, seeded_settings, now=NOW)
 
@@ -461,26 +588,69 @@ async def test_state_meanings(sf, seeded_settings, state, meaning) -> None:
     assert out["updated_at"] == "2026-12-27 07:00:00"
 
 
+async def test_unknown_with_a_level(sf, seeded_settings) -> None:
+    await add(
+        sf,
+        BuyingState(id=1, state="unknown", updated_at="2026-12-27 07:00:00"),
+        reading(NOW - timedelta(minutes=30), 500.0),
+    )
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["state_meaning"] == "The last check could not decide."
+
+
+async def test_unknown_before_the_first_check(sf, seeded_settings) -> None:
+    await add(sf, reading(NOW - timedelta(minutes=30), 500.0))
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["updated_at"] is None
+    assert out["state_meaning"] == "The buying check has not run yet."
+
+
+async def test_advice_drops_old_quotes(sf, seeded_settings) -> None:
+    """With nothing recent the summary falls back to a poll of any age."""
+    at_limit = NOW - timedelta(hours=FRESH_HOURS)
+    await add(sf, quote(at_limit - timedelta(seconds=1), "old"))
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["best_quote"] is None
+    assert out["quotes"] == {"items": [], "count": 0, "truncated": False}
+    assert (await reads.quotes(sf, seeded_settings, now=NOW, days=30))["count"] == 1
+
+    await add(sf, quote(at_limit, "fresh"))
+
+    out = await reads.buying_advice(sf, seeded_settings, now=NOW)
+
+    assert out["best_quote"]["supplier"] == "fresh"
+    assert [q["supplier"] for q in out["quotes"]["items"]] == ["fresh"]
+    assert out["quotes"]["count"] == 1
+
+
+@pytest.mark.parametrize("with_quote", [False, True])
 @pytest.mark.parametrize("with_prices", [False, True])
 @pytest.mark.parametrize(
-    ("trigger", "target", "meaning"),
-    [
-        (0, None, "There is room and no deadline, but no target price is set."),
-        (58.5, 58.5, "There is room and no deadline, but the price is above the target."),
-    ],
+    ("trigger", "target", "without_quote", "meaning"),
+    [(0, None, NO_TARGET, NO_TARGET), (58.5, 58.5, NO_QUOTE, ABOVE_TARGET)],
 )
-async def test_target_price(sf, seeded_settings, trigger, target, meaning, with_prices) -> None:
+async def test_target_price(
+    sf, seeded_settings, trigger, target, without_quote, meaning, with_prices, with_quote
+) -> None:
     """A trigger of 0 means no target is set, so it must not look like a price."""
     await seeded_settings.set("buying.trigger_ppl", trigger)
     await add(sf, BuyingState(id=1, state="wait", updated_at="2026-12-27 07:00:00"))
     if with_prices:
         await add(sf, reading(NOW - timedelta(minutes=30), 500.0, current_ppl=70.0))
+    # A day too old, so not a current quote.
+    await add(sf, quote(NOW - (timedelta(hours=1) if with_quote else timedelta(hours=60))))
 
     out = await reads.buying_advice(sf, seeded_settings, now=NOW)
 
     assert out["trigger_all_in_ppl"] == target
     assert out["price_trend"]["target_all_in_ppl"] == target
-    assert out["state_meaning"] == meaning
+    assert out["state_meaning"] == (meaning if with_quote else without_quote)
 
 
 async def test_no_target_changes_only_wait(sf, seeded_settings) -> None:

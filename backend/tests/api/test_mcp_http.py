@@ -265,7 +265,7 @@ def test_host_allowlist(
         return client.post("/mcp", headers=headers, json=INITIALIZE).status_code
 
     assert post("oil.example", token) == 200
-    assert post("oil.example:8840", token) == 200
+    assert post("oil.example:9176", token) == 200
     assert post("evil.example", token) == 421
     assert post("oil.example.evil.example", token) == 421
     # The token is checked before the Host header.
@@ -288,7 +288,7 @@ def test_host_allowlist_ignores_case(
     start: Callable[..., TestClient], token_file: Path, token: str
 ) -> None:
     client = start(MCP_TOKEN_FILE=str(token_file), MCP_ALLOWED_HOSTS="Oil.Example")
-    for host in ("oil.example", "OIL.example", "OIL.example:8840"):
+    for host in ("oil.example", "OIL.example", "OIL.example:9176"):
         headers = mcp_headers(token, Host=host)
         resp = client.post("/mcp", headers=headers, json=INITIALIZE)
         assert resp.status_code == 200, host

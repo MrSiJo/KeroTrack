@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, delete, insert
 from sqlalchemy.orm import Session
 
 import kerotrack.db_migrate  # noqa: F401  (registers every model on Base)
+from kerotrack.buying.service import FRESH_HOURS
 from kerotrack.clock import local_now
 from kerotrack.mcp import reads
 from kerotrack.models import Base
@@ -142,8 +143,27 @@ def test_instructions_name_every_tool(mcp_client: Client) -> None:
     assert len(text) < 2000
     for name in ARGUMENTS:
         assert f"-> {name}" in text
-    for rule in ("state_meaning", "stale", "ultrasonic", "never work out a run out date"):
+    for rule in (
+        "state_meaning",
+        "stale",
+        "ultrasonic",
+        "never work out a run out date",
+        "When level.trusted_reading_at is much older than freshness.last_reading_at, "
+        "say how old the level is, even when stale is false.",
+    ):
         assert rule in text
+
+
+def test_descriptions_say_how_old_things_are(mcp_client: Client) -> None:
+    tools = {t["name"]: t["description"] for t in post(mcp_client, "tools/list", {})["tools"]}
+
+    status = tools["get_status"]
+    assert "dates from analysed_at and is normally weekly" in status
+    assert "last 48 hours" in status
+    advice = tools["get_buying_advice"]
+    assert "state is from the last check, at updated_at" in advice
+    assert "target and quotes are read now" in advice
+    assert f"older than {FRESH_HOURS} hours are left out" in advice
 
 
 def test_nulls_are_explained(mcp_client: Client) -> None:
@@ -166,6 +186,7 @@ def test_nulls_are_explained(mcp_client: Client) -> None:
     assert "stale is null when there is no reading or the limit is off" in tools["get_status"]
     assert "order_by is null when the forecast does not reach" in tools["get_buying_advice"]
     assert "A null target means none is set" in tools["get_buying_advice"]
+    assert "comparison is null when it could not be read" in tools["get_forecast"]
     assert "next_order_by is null outside the normal scenario" in tools["get_forecast"]
     assert "comparison.latest is null when" in tools["get_forecast"]
     assert "zero can mean no data" in tools["get_costs"]

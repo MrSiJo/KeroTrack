@@ -45,6 +45,8 @@ Which tool to use:
 Rules for the answer:
 * Levels come from an ultrasonic sensor and are estimates.
 * When stale is true, tell the user that first, before any level.
+* When level.trusted_reading_at is much older than freshness.last_reading_at, say how old \
+the level is, even when stale is false.
 * Quote meaning and state_meaning as written.
 * For a run out date use only run_out: never work out a run out date from the usage rate.
 * Run out means reaching the reserve (reserve_l), not an empty tank.
@@ -112,11 +114,14 @@ def _add_tools(server: MCPServer, state: State) -> None:
     @tool("Tank status")
     async def get_status() -> dict[str, Any]:
         """How much oil is in the tank now, how fresh that is, when it runs
-        out, the recent rate of use, and any leak or refill flag. Use it first
-        for any question about now. level.litres is smoothed over 24 hours;
-        raw_litres is the last trusted reading. stale is null when there is no
-        reading or the limit is off. usage is a model estimate in litres per
-        day: for measured use call get_usage.
+        out, the rate of use, and leak or refill flags. Use it first for any
+        question about now. level.litres is smoothed over 24 hours. stale is
+        null when there is no reading or the limit is off. usage is an
+        estimate that dates from analysed_at and is normally weekly: for
+        measured use call get_usage. Its refill fields are null when no refill
+        is known or it missed a newer one. flags cover trusted readings in the
+        last 48 hours: null means there were none, and a null seen_at that no
+        reading had the flag.
         """
         return await reads.status(
             state.session_factory,
@@ -128,14 +133,15 @@ def _add_tools(server: MCPServer, state: State) -> None:
 
     @tool("Buying advice")
     async def get_buying_advice() -> dict[str, Any]:
-        """Whether to order oil now, the date to order by, the best current
-        quote, the room in the tank and the price trend. Use it for 'should I
-        order'. order_by is null when the forecast does not reach the reserve,
-        or none is stored. A null target means none is set. Totals are pounds,
-        ppl is pence per litre: all_in has VAT, delivery and fees, ex_vat has
-        no VAT. In price_trend, current_inc_vat_ppl is a trend estimate that
-        can differ from the newest stored price, and includes VAT but not
-        always delivery and fees. projected_date is a rough guide.
+        """Whether to order oil now, the date to order by, the best quote, the
+        room in the tank and the price trend. state is from the last check, at
+        updated_at; target and quotes are read now. Quotes older than 36 hours
+        are left out: get_quotes has them. order_by is null when the forecast
+        does not reach the reserve, or none is stored. A null target means none
+        is set. Totals are pounds, ppl is pence per litre: all_in has VAT,
+        delivery and fees, ex_vat has no VAT. current_inc_vat_ppl is a trend
+        estimate with VAT but not always delivery and fees. projected_date is a
+        rough guide.
         """
         return await reads.buying_advice(
             state.session_factory, state.settings_service, now=local_now()
@@ -148,9 +154,10 @@ def _add_tools(server: MCPServer, state: State) -> None:
         forecast compares with the current one. Use it for a level on a future
         date or a colder winter. Levels below zero only mean empty.
         next_order_by is null outside the normal scenario, or when no second
-        order falls due. comparison.latest is null when the comparison is off
-        or has not run; inside it, a null run out means none within the 365 day
-        horizon. mae and bias are litres.
+        order falls due. comparison is null when it could not be read;
+        comparison.latest is null when the comparison is off or has not run;
+        inside it, a null run out means none within the 365 day horizon. mae
+        and bias are litres.
         """
         return await reads.forecast(state.session_factory, state.settings_service, now=local_now())
 

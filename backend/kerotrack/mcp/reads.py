@@ -9,17 +9,18 @@ comes from the stored projection.
 
 from __future__ import annotations
 
+import logging
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from kerotrack.analysis.nest_model import daily_heating_hours
-from kerotrack.buying.service import build_summary
-from kerotrack.clock import parse_local
+from kerotrack.buying.service import FRESH_HOURS, build_summary
+from kerotrack.clock import CANONICAL_FORMAT, parse_local
 from kerotrack.ingest.nest import load_nest_daily, load_nest_monthly
 from kerotrack.ingest.recalc import context_from_settings
 from kerotrack.models.analysis_result import AnalysisResult
@@ -36,11 +37,14 @@ from kerotrack.quotes.store import history
 from kerotrack.services.stable_level import with_stable_levels
 from kerotrack.settings.service import SettingsService
 
+logger = logging.getLogger(__name__)
+
 MAX_DAYS = 730
 MAX_QUOTE_DAYS = 365
 MAX_QUOTES = 500
 GROUPS = ("day", "week", "month")
 DAY = timedelta(days=1)
+FLAG_WINDOW_HOURS = 48
 
 STATE_MEANINGS = {
     "no_room": "The minimum delivery would not fit in the tank yet.",
@@ -48,9 +52,14 @@ STATE_MEANINGS = {
     "deadline": "The order by date is close.",
     "buy_now": "The best quote is at or below the target price.",
     "wait": "There is room and no deadline, but the price is above the target.",
-    "unknown": "There is not enough recent price data to say.",
 }
 WAIT_WITHOUT_TARGET = "There is room and no deadline, but no target price is set."
+WAIT_WITHOUT_QUOTE = (
+    "There is room and no deadline, but no current supplier quote to compare with the target."
+)
+NEVER_CHECKED = "The buying check has not run yet."
+NO_LEVEL = "There is no trusted tank level to work from."
+UNDECIDED = "The last check could not decide."
 
 # Only the columns named here are ever returned, so a column added to a table
 # later stays private until someone lists it. References and free text notes
@@ -152,8 +161,9 @@ def _litres(value: float) -> float:
     return round(value, 1) + 0.0
 
 
-def _flag(value: str | None) -> bool | None:
-    return None if value is None else value == "y"
+def _hours_ago(now: datetime, hours: int) -> str:
+    """The stored form of a past time, for comparing with stored times."""
+    return (now - timedelta(hours=hours)).strftime(CANONICAL_FORMAT)
 
 
 def _check_days(days: int, limit: int) -> None:
@@ -258,6 +268,56 @@ def _quotes(rows: list[dict[str, Any]]) -> dict[str, Any]:
 # --- status ---------------------------------------------------------------
 
 
+async def _flags(session: AsyncSession, now: datetime) -> dict[str, Any]:
+    """Leak and refill flags on the recent trusted readings.
+
+    One reading is not enough: a flag marks the change since the reading
+    before, so the next one normally does not carry it.
+    """
+    rows = (
+        await session.execute(
+            select(Reading.date, Reading.leak_detected, Reading.refill_detected)
+            .where(trusted_readings_clause(), Reading.date >= _hours_ago(now, FLAG_WINDOW_HOURS))
+            .order_by(Reading.date)
+        )
+    ).all()
+    leaks = [r.date for r in rows if r.leak_detected == "y"]
+    fills = [r.date for r in rows if r.refill_detected == "y"]
+    return {
+        "leak_detected": bool(leaks) if rows else None,
+        "leak_seen_at": leaks[-1] if leaks else None,
+        "refill_detected": bool(fills) if rows else None,
+        "refill_seen_at": fills[-1] if fills else None,
+        "window_hours": FLAG_WINDOW_HOURS,
+    }
+
+
+async def _missed_refill(session: AsyncSession, analysis: AnalysisResult, now: datetime) -> bool:
+    """Whether a refill is known now that the analysis did not count from."""
+    read_to = parse_local(analysis.latest_reading_date)
+    if read_to is None or analysis.days_since_refill is None:
+        return True
+    # The analysis never counts from its own last reading.
+    flagged = await session.scalar(
+        select(func.max(Reading.date)).where(
+            trusted_readings_clause(),
+            Reading.refill_detected == "y",
+            Reading.date >= analysis.latest_reading_date,
+        )
+    )
+    # It counted whole days, so its refill is no later than this. A delivery
+    # is often logged days after it came, so a later one may be older than
+    # the analysis. One dated in the future has not happened.
+    counted = (read_to - analysis.days_since_refill * DAY).strftime(CANONICAL_FORMAT)
+    logged = await session.scalar(
+        select(func.max(ActualRefillCost.refill_date)).where(
+            ActualRefillCost.refill_date > counted,
+            ActualRefillCost.refill_date <= now.strftime(CANONICAL_FORMAT),
+        )
+    )
+    return flagged is not None or logged is not None
+
+
 async def status(
     sf: async_sessionmaker,
     svc: SettingsService,
@@ -290,6 +350,8 @@ async def status(
         analysis = await session.scalar(
             select(AnalysisResult).order_by(desc(AnalysisResult.latest_analysis_date)).limit(1)
         )
+        missed_refill = analysis is not None and await _missed_refill(session, analysis, now)
+        flags = await _flags(session, now)
 
     age: float | None = None
     heard = parse_local(newest_at)
@@ -300,13 +362,14 @@ async def status(
 
     usage = None
     if analysis is not None:
-        since_refill = analysis.days_since_refill
+        # With no known refill the stored total counts from the first reading
+        # ever, and after a newer refill it counts from the one before. Neither
+        # is what these names say.
+        since_refill = None if missed_refill else analysis.days_since_refill
         usage = {
             "avg_l_per_day": analysis.avg_daily_consumption_l,
             "hot_water_l_per_day": analysis.estimated_daily_hot_water_consumption_l,
             "heating_l_per_day": analysis.estimated_daily_heating_consumption_l,
-            # With no known refill the stored total counts from the first
-            # reading ever, which is not what this name says.
             "since_refill_l": (
                 analysis.total_consumption_since_refill if since_refill is not None else None
             ),
@@ -333,14 +396,26 @@ async def status(
             forecast_at=forecast_at,
         ),
         "usage": usage,
-        "flags": {
-            "leak_detected": _flag(trusted.leak_detected) if trusted is not None else None,
-            "refill_detected": _flag(trusted.refill_detected) if trusted is not None else None,
-        },
+        "flags": flags,
     }
 
 
 # --- buying and forecast --------------------------------------------------
+
+
+def _state_meaning(summary: Mapping[str, Any], target: float | None) -> str:
+    """What the state of the last check means, without guessing its reason."""
+    state = summary["state"]
+    if state == "wait" and target is None:
+        return WAIT_WITHOUT_TARGET
+    if state == "wait" and summary["best"] is None:
+        # A recent national index is enough for this state.
+        return WAIT_WITHOUT_QUOTE
+    if state in STATE_MEANINGS:
+        return STATE_MEANINGS[state]
+    if summary["updated_at"] is None:
+        return NEVER_CHECKED
+    return NO_LEVEL if summary["headroom_l"] is None else UNDECIDED
 
 
 async def buying_advice(
@@ -355,12 +430,12 @@ async def buying_advice(
     # A trigger of 0 turns the target off. It is not a price of nothing.
     trigger = summary["trigger_ppl"]
     target = trigger if trigger is not None and trigger > 0 else None
-    meaning = STATE_MEANINGS.get(summary["state"], STATE_MEANINGS["unknown"])
-    if summary["state"] == "wait" and target is None:
-        meaning = WAIT_WITHOUT_TARGET
+    # With nothing recent the summary falls back to the last poll of any age.
+    fresh_from = _hours_ago(now, FRESH_HOURS)
+    fresh = [q for q in summary["quotes"] if q["fetched_at"] >= fresh_from]
     return {
         "state": summary["state"],
-        "state_meaning": meaning,
+        "state_meaning": _state_meaning(summary, target),
         "updated_at": summary["updated_at"],
         "order_by": summary["scenarios"].get(active, {}).get("order_by"),
         "run_out": _run_out(
@@ -388,8 +463,24 @@ async def buying_advice(
             "best_change_30d_ppl": context["best_change_30d"],
             "spread_today_ppl": context["spread_today"],
         },
-        "quotes": _quotes(summary["quotes"]),
+        "quotes": _quotes(fresh),
     }
+
+
+async def _comparison(
+    sf: async_sessionmaker, svc: SettingsService, today: date
+) -> dict[str, Any] | None:
+    """The opt in comparison. A fault in it must not cost the user the forecast."""
+    try:
+        compared = await comparison(sf, svc, today)
+        return {
+            "enabled": compared["enabled"],
+            "latest": compared["latest"],
+            "horizons": _listed(compared["horizons"]),
+        }
+    except Exception:
+        logger.exception("mcp: forecast comparison failed")
+        return None
 
 
 async def forecast(
@@ -410,17 +501,12 @@ async def forecast(
         }
         for name, found in summary["scenarios"].items()
     }
-    compared = await comparison(sf, svc, now.date())
     return {
         "scenarios": scenarios,
         # Without a projection both would only be defaults.
         "active_scenario": summary["active_scenario"] if scenarios else None,
         "heating_model": summary["heating_model"] if scenarios else None,
-        "comparison": {
-            "enabled": compared["enabled"],
-            "latest": compared["latest"],
-            "horizons": _listed(compared["horizons"]),
-        },
+        "comparison": await _comparison(sf, svc, now.date()),
     }
 
 
