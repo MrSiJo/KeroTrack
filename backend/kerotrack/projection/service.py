@@ -21,7 +21,13 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from kerotrack.analysis.daily_usage import Calibration, Point, bucket_daily, calibrate
+from kerotrack.analysis.daily_usage import (
+    Calibration,
+    DayUsage,
+    Point,
+    bucket_daily,
+    calibrate,
+)
 from kerotrack.analysis.nest_model import (
     calibrate_nest,
     expected_hours_fn,
@@ -177,20 +183,15 @@ async def _last_good_k(sf: async_sessionmaker) -> float | None:
         ).scalar_one_or_none()
 
 
-async def _calibrate_with(
-    sf: async_sessionmaker,
-    svc: SettingsService,
-    *,
-    now: datetime,
-    hdd_by_day: dict[date, float],
-    schedule: list[dict],
-    minutes: float,
-    rate: float,
-    nest_monthly: dict[str, float] | None = None,
-) -> Calibration:
-    readings = await _trusted_readings_since(
-        sf, now - timedelta(days=max(CALIBRATION_WINDOW_DAYS, NEST_CALIBRATION_WINDOW_DAYS))
-    )
+async def daily_usage_since(
+    sf: async_sessionmaker, svc: SettingsService, since: datetime
+) -> list[DayUsage]:
+    """Litres used per day from trusted readings on or after ``since``.
+
+    Refill days are excluded. The first day only gives a level to measure
+    from, so its own usage is never returned.
+    """
+    readings = await _trusted_readings_since(sf, since)
     points: list[Point] = []
     exclude = await _manual_refill_days(sf)
     for r in readings:
@@ -202,10 +203,28 @@ async def _calibrate_with(
         if r.litres_remaining is None:
             continue
         points.append(Point(when, float(r.litres_remaining)))
-    days = bucket_daily(
+    return bucket_daily(
         points,
         max_abs_daily_l=float(await svc.get("detection.max_daily_consumption_cold_l")),
         exclude_days=exclude,
+    )
+
+
+async def _calibrate_with(
+    sf: async_sessionmaker,
+    svc: SettingsService,
+    *,
+    now: datetime,
+    hdd_by_day: dict[date, float],
+    schedule: list[dict],
+    minutes: float,
+    rate: float,
+    nest_monthly: dict[str, float] | None = None,
+) -> Calibration:
+    days = await daily_usage_since(
+        sf,
+        svc,
+        now - timedelta(days=max(CALIBRATION_WINDOW_DAYS, NEST_CALIBRATION_WINDOW_DAYS)),
     )
     slots = slots_per_week(schedule)
     hw_sched = hw_litres_per_day_avg(schedule, minutes, rate)

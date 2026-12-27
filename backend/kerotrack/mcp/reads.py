@@ -1,0 +1,474 @@
+"""What the MCP tools answer, read from stored rows only.
+
+Nothing here writes to the database or uses the network. Two rules hold for
+every answer: something unknown is null, never a guess, and the days
+remaining columns of ``analysis_results`` are never returned, because they
+hold a cap when the forecast finds no run out date. A run out answer always
+comes from the stored projection.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from kerotrack.analysis.nest_model import daily_heating_hours
+from kerotrack.buying.service import build_summary
+from kerotrack.clock import parse_local
+from kerotrack.ingest.nest import load_nest_daily, load_nest_monthly
+from kerotrack.ingest.recalc import context_from_settings
+from kerotrack.models.analysis_result import AnalysisResult
+from kerotrack.models.cost_analysis import CostAnalysis
+from kerotrack.models.hdd import HddDatum
+from kerotrack.models.reading import Reading, trusted_readings_clause
+from kerotrack.models.refill import ActualRefillCost
+from kerotrack.models.refill_period import RefillPeriod
+from kerotrack.models.runway_projection import RunwayProjection
+from kerotrack.projection.comparison import comparison
+from kerotrack.projection.service import HORIZON_DAYS, MAX_DAILY_HDD, daily_usage_since
+from kerotrack.quotes.models import all_in_ppl
+from kerotrack.quotes.store import history
+from kerotrack.services.stable_level import with_stable_levels
+from kerotrack.settings.service import SettingsService
+
+MAX_DAYS = 730
+MAX_QUOTE_DAYS = 365
+MAX_QUOTES = 500
+GROUPS = ("day", "week", "month")
+DAY = timedelta(days=1)
+
+STATE_MEANINGS = {
+    "no_room": "The minimum delivery would not fit in the tank yet.",
+    "overdue": "The order by date has passed.",
+    "deadline": "The order by date is close.",
+    "buy_now": "The best quote is at or below the target price.",
+    "wait": "There is room and no deadline, but the price is above the target.",
+    "unknown": "There is not enough recent price data to say.",
+}
+
+
+class ReadError(ValueError):
+    """A bad argument. The message is written for the person asking."""
+
+
+# --- shared helpers -------------------------------------------------------
+
+
+def _listed(items: list[Any], *, truncated: bool = False) -> dict[str, Any]:
+    return {"items": items, "count": len(items), "truncated": truncated}
+
+
+def _columns(row: Any, *, without: tuple[str, ...] = ()) -> dict[str, Any]:
+    return {c: getattr(row, c) for c in row.__table__.columns.keys() if c not in without}
+
+
+def _round(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _litres(value: float) -> float:
+    # Adding zero turns a rounded minus zero into zero.
+    return round(value, 1) + 0.0
+
+
+def _flag(value: str | None) -> bool | None:
+    return None if value is None else value == "y"
+
+
+def _check_days(days: int, limit: int) -> None:
+    if not 1 <= days <= limit:
+        raise ReadError(f"days must be a whole number from 1 to {limit}.")
+
+
+def _window(now: datetime, days: int) -> tuple[date, date]:
+    """First and last of the ``days`` complete days ending yesterday."""
+    today = now.date()
+    return today - days * DAY, today - DAY
+
+
+def _midnight(day: date, now: datetime) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=now.tzinfo)
+
+
+async def _forecast_at(sf: async_sessionmaker) -> str | None:
+    async with sf() as session:
+        return await session.scalar(select(func.max(RunwayProjection.run_at)))
+
+
+def _run_out(
+    summary: Mapping[str, Any], scenario: str, *, reserve_l: float, forecast_at: str | None
+) -> dict[str, Any]:
+    """When one scenario of ``build_summary`` reaches the reserve."""
+    out: dict[str, Any] = {
+        "date": None,
+        "beyond_horizon": None,
+        "horizon_days": HORIZON_DAYS,
+        "reserve_l": reserve_l,
+        "level_at_horizon_l": None,
+        "scenario": None,
+        "forecast_at": None,
+        "meaning": "No forecast has been stored yet.",
+    }
+    found = summary["scenarios"].get(scenario)
+    if found is None:
+        return out
+    out.update(scenario=scenario, forecast_at=forecast_at)
+    if found["run_out"]:
+        out.update(
+            date=found["run_out"],
+            beyond_horizon=False,
+            meaning=f"The forecast reaches the reserve on {found['run_out']}.",
+        )
+    else:
+        series = found["series"]
+        out.update(
+            beyond_horizon=True,
+            level_at_horizon_l=series[-1][1] if series else None,
+            meaning=f"The forecast does not reach the reserve within {HORIZON_DAYS} days.",
+        )
+    return out
+
+
+def _quote(row: Mapping[str, Any]) -> dict[str, Any]:
+    total, litres = row["total_inc_vat"], row["litres"]
+    return {
+        "fetched_at": row["fetched_at"],
+        "supplier": row["supplier"],
+        "litres": litres,
+        "delivery_by": row["delivery_by"],
+        "delivery_label": row["delivery_label"],
+        "urgent": bool(row["urgent"]),
+        "total_inc_vat": total,
+        "fees_inc_vat": row["fees_inc_vat"],
+        "all_in_ppl": round(all_in_ppl(total, litres), 4) if total is not None and litres else None,
+        "ex_vat_ppl": _round(row["ppl_effective"], 2),
+    }
+
+
+def _quotes(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Priced supplier quotes in the order given.
+
+    The national index shares a supplier name with a real supplier, so it is
+    told apart by kind. Failed polls carry no price.
+    """
+    good = [_quote(r) for r in rows if r["kind"] == "quote" and r["ok"] == 1]
+    return _listed(good[:MAX_QUOTES], truncated=len(good) > MAX_QUOTES)
+
+
+# --- status ---------------------------------------------------------------
+
+
+async def status(
+    sf: async_sessionmaker,
+    svc: SettingsService,
+    *,
+    now: datetime,
+    mqtt_connected: bool,
+    scheduler_running: bool,
+) -> dict[str, Any]:
+    """The level now, how fresh it is, the run out date and recent use."""
+    capacity_l = (await context_from_settings(svc)).effective_capacity_l
+    limit = int(await svc.get("alerts.sensor_silence_minutes") or 0)
+    async with sf() as session:
+        # A noisy reading still proves the sensor is alive.
+        newest_at = await session.scalar(select(func.max(Reading.date)))
+        trusted = await session.scalar(
+            select(Reading)
+            .where(trusted_readings_clause(), Reading.litres_remaining.is_not(None))
+            .order_by(desc(Reading.date), desc(Reading.id))
+            .limit(1)
+        )
+        level = None
+        if trusted is not None:
+            (stable,) = await with_stable_levels(session, [trusted], capacity_l)
+            level = {
+                "litres": stable["stable_litres_remaining"],
+                "percent": stable["stable_percentage_remaining"],
+                "raw_litres": trusted.litres_remaining,
+                "trusted_reading_at": trusted.date,
+            }
+        analysis = await session.scalar(
+            select(AnalysisResult).order_by(desc(AnalysisResult.latest_analysis_date)).limit(1)
+        )
+
+    age: float | None = None
+    heard = parse_local(newest_at)
+    if heard is not None:
+        # In UTC, because two times in one zone subtract by the wall clock
+        # and would be an hour out across a clock change.
+        age = max((now.astimezone(UTC) - heard.astimezone(UTC)).total_seconds() / 60, 0.0)
+
+    usage = None
+    if analysis is not None:
+        since_refill = analysis.days_since_refill
+        usage = {
+            "avg_l_per_day": analysis.avg_daily_consumption_l,
+            "hot_water_l_per_day": analysis.estimated_daily_hot_water_consumption_l,
+            "heating_l_per_day": analysis.estimated_daily_heating_consumption_l,
+            # With no known refill the stored total counts from the first
+            # reading ever, which is not what this name says.
+            "since_refill_l": (
+                analysis.total_consumption_since_refill if since_refill is not None else None
+            ),
+            "days_since_refill": since_refill,
+            "analysed_at": analysis.latest_analysis_date,
+        }
+
+    forecast_at = await _forecast_at(sf)
+    summary = await build_summary(sf, svc, now=now)
+    return {
+        "level": level,
+        "freshness": {
+            "last_reading_at": newest_at,
+            "age_minutes": _round(age, 1),
+            "stale": age > limit if age is not None and limit > 0 else None,
+            "silence_limit_minutes": limit,
+            "mqtt_connected": mqtt_connected,
+            "scheduler_running": scheduler_running,
+        },
+        "run_out": _run_out(
+            summary,
+            summary["active_scenario"],
+            reserve_l=float(await svc.get("projection.reserve_l")),
+            forecast_at=forecast_at,
+        ),
+        "usage": usage,
+        "flags": {
+            "leak_detected": _flag(trusted.leak_detected) if trusted is not None else None,
+            "refill_detected": _flag(trusted.refill_detected) if trusted is not None else None,
+        },
+    }
+
+
+# --- buying and forecast --------------------------------------------------
+
+
+async def buying_advice(
+    sf: async_sessionmaker, svc: SettingsService, *, now: datetime
+) -> dict[str, Any]:
+    """The buy signal, the dates behind it and the current prices."""
+    forecast_at = await _forecast_at(sf)
+    summary = await build_summary(sf, svc, now=now)
+    active = summary["active_scenario"]
+    best = summary["best"]
+    context = summary["context"]
+    return {
+        "state": summary["state"],
+        "state_meaning": STATE_MEANINGS.get(summary["state"], STATE_MEANINGS["unknown"]),
+        "updated_at": summary["updated_at"],
+        "order_by": summary["scenarios"].get(active, {}).get("order_by"),
+        "run_out": _run_out(
+            summary,
+            active,
+            reserve_l=float(await svc.get("projection.reserve_l")),
+            forecast_at=forecast_at,
+        ),
+        "headroom_l": summary["headroom_l"],
+        "min_order_l": await svc.get("buying.min_order_litres"),
+        "trigger_all_in_ppl": summary["trigger_ppl"],
+        "best_quote": None
+        if best is None
+        else {
+            "fetched_at": best["fetched_at"],
+            "supplier": best["supplier"],
+            "delivery_label": best["delivery_label"],
+            "total_inc_vat": best["total_inc_vat"],
+            "all_in_ppl": best["ppl"],
+            "ex_vat_ppl": best["ppl_effective"],
+        },
+        "price_trend": summary["price_trend"],
+        "context": {
+            "index_percentile_365d": context["index_percentile_365d"],
+            "best_change_30d_ppl": context["best_change_30d"],
+            "spread_today_ppl": context["spread_today"],
+        },
+        "quotes": _quotes(summary["quotes"]),
+    }
+
+
+async def forecast(
+    sf: async_sessionmaker, svc: SettingsService, *, now: datetime
+) -> dict[str, Any]:
+    """Every scenario of the latest stored projection."""
+    forecast_at = await _forecast_at(sf)
+    summary = await build_summary(sf, svc, now=now)
+    reserve_l = float(await svc.get("projection.reserve_l"))
+    scenarios = {
+        name: {
+            "run_out": _run_out(summary, name, reserve_l=reserve_l, forecast_at=forecast_at),
+            "order_by": found["order_by"],
+            "next_order_by": found["next_order_by"],
+            "weekly_levels": _listed(
+                [{"date": day, "litres": litres} for day, litres in found["series"]]
+            ),
+        }
+        for name, found in summary["scenarios"].items()
+    }
+    compared = await comparison(sf, svc, now.date())
+    return {
+        "scenarios": scenarios,
+        # Without a projection both would only be defaults.
+        "active_scenario": summary["active_scenario"] if scenarios else None,
+        "heating_model": summary["heating_model"] if scenarios else None,
+        "comparison": {k: v for k, v in compared.items() if k != "history"},
+    }
+
+
+async def quotes(
+    sf: async_sessionmaker,
+    svc: SettingsService,
+    *,
+    now: datetime,
+    days: int,
+    supplier: str | None = None,
+) -> dict[str, Any]:
+    """Supplier quotes, newest first: ``days`` complete days, and today so far."""
+    _check_days(days, MAX_QUOTE_DAYS)
+    first, _ = _window(now, days)
+    rows = [_columns(r) for r in reversed(await history(sf, since=_midnight(first, now)))]
+    if supplier is not None:
+        wanted = supplier.strip().casefold()
+        rows = [r for r in rows if r["supplier"].casefold() == wanted]
+    return _quotes(rows)
+
+
+# --- history --------------------------------------------------------------
+
+
+def _period(day: date, group: str) -> str:
+    if group == "month":
+        return f"{day:%Y-%m}"
+    if group == "week":
+        day -= day.weekday() * DAY
+    return day.isoformat()
+
+
+async def usage(
+    sf: async_sessionmaker,
+    svc: SettingsService,
+    *,
+    now: datetime,
+    days: int,
+    group: str,
+) -> dict[str, Any]:
+    """Litres used per day, week or month, oldest first."""
+    _check_days(days, MAX_DAYS)
+    if group not in GROUPS:
+        raise ReadError("group must be day, week or month.")
+    first, last = _window(now, days)
+    # The day before the window gives the level its first day starts from.
+    found = await daily_usage_since(sf, svc, _midnight(first - DAY, now))
+    used: dict[str, list[float]] = defaultdict(list)
+    for d in found:
+        if first <= d.day <= last:
+            used[_period(d.day, group)].append(d.used_l)
+    in_window = Counter(_period(first + i * DAY, group) for i in range(days))
+
+    counted = sum(len(v) for v in used.values())
+    total = sum(sum(v) for v in used.values())
+    items = [
+        {
+            "period": period,
+            "used_l": _litres(sum(values)),
+            "days_counted": len(values),
+            "days_missing": in_window[period] - len(values),
+        }
+        for period, values in used.items()
+    ]
+    return {
+        **_listed(items),
+        "total_l": _litres(total) if counted else None,
+        "avg_l_per_day": round(total / counted, 2) + 0.0 if counted else None,
+        "days_counted": counted,
+        "days_missing": days - counted,
+        "note": (
+            f"Complete days from {first} to {last}. Days around a refill, days without "
+            "readings and jumps too large to be use are left out and counted in "
+            "days_missing, never filled in. A period with no counted day is not listed. "
+            "Small negative days are sensor noise."
+        ),
+    }
+
+
+async def costs(sf: async_sessionmaker, svc: SettingsService, *, now: datetime) -> dict[str, Any]:
+    """The latest cost analysis and every refill period, newest first."""
+    async with sf() as session:
+        latest = await session.scalar(
+            select(CostAnalysis).order_by(desc(CostAnalysis.analysis_date)).limit(1)
+        )
+        periods = await session.scalars(select(RefillPeriod).order_by(desc(RefillPeriod.end_date)))
+        items = [_columns(p, without=("refill_invoice",)) for p in periods]
+    return {
+        "latest": _columns(latest, without=("analysis_data",)) if latest is not None else None,
+        "periods": _listed(items),
+    }
+
+
+async def refills(sf: async_sessionmaker, svc: SettingsService, *, now: datetime) -> dict[str, Any]:
+    """Every logged delivery, newest first."""
+    async with sf() as session:
+        rows = await session.scalars(
+            select(ActualRefillCost).order_by(desc(ActualRefillCost.refill_date))
+        )
+        return _listed([_columns(r, without=("invoice_ref", "order_ref")) for r in rows])
+
+
+async def _monthly_degree_days(
+    sf: async_sessionmaker, first: date, last: date
+) -> list[dict[str, Any]]:
+    """Degree days for each month the window touches, oldest first.
+
+    ``days_counted`` is null for a stored monthly total. A month with
+    neither kind of row is left out.
+    """
+    async with sf() as session:
+        rows = await session.scalars(
+            select(HddDatum)
+            .where(
+                func.substr(HddDatum.date, 1, 7).between(f"{first:%Y-%m}", f"{last:%Y-%m}"),
+                HddDatum.hdd.is_not(None),
+            )
+            .order_by(HddDatum.date)
+        )
+        by_month: dict[str, list[float]] = defaultdict(list)
+        for r in rows:
+            by_month[r.date[:7]].append(float(r.hdd or 0.0))
+    out: list[dict[str, Any]] = []
+    for month, values in by_month.items():
+        # Older rows hold a whole month on its first day. The daily rows
+        # beside such a total are already part of it.
+        whole = max(values)
+        is_total = whole > MAX_DAILY_HDD
+        out.append(
+            {
+                "month": month,
+                "degree_days": round(whole if is_total else sum(values), 1),
+                "days_counted": None if is_total else len(values),
+            }
+        )
+    return out
+
+
+async def heating(
+    sf: async_sessionmaker, svc: SettingsService, *, now: datetime, days: int
+) -> dict[str, Any]:
+    """Heating hours per day and degree days per month, oldest first."""
+    _check_days(days, MAX_DAYS)
+    first, last = _window(now, days)
+    monthly = await load_nest_monthly(sf)
+    hours = daily_heating_hours(
+        first, last, daily=await load_nest_daily(sf, first.isoformat()), monthly=monthly
+    )
+    # With no data for a calendar month its average is a zero that nobody
+    # measured, so those days are left out.
+    known = {month[5:7] for month in monthly}
+    items = [h for h in hours if h["source"] != "average" or str(h["date"])[5:7] in known]
+    return {
+        "days": _listed(items),
+        "monthly_degree_days": _listed(await _monthly_degree_days(sf, first, last)),
+    }
