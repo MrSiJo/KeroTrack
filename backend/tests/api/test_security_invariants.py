@@ -592,3 +592,12 @@ def test_price_url_allowlisted_host_passes(tmp_path: Path) -> None:
         "prices.boilerjuice_url",
         "https://www.boilerjuice.com/heating-oil-prices-england/",
     )
+
+
+# ----------------------------------------------------------- 10. MCP endpoint
+
+
+def test_mcp_is_not_an_exempt_path() -> None:
+    """`/mcp` has its own bearer gate and never becomes a login exemption."""
+    for path in EXEMPT_PATHS | CSRF_EXEMPT_PATHS:
+        assert not path.startswith("/mcp")

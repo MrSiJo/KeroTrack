@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from fastapi import FastAPI
 from slowapi import _rate_limit_exceeded_handler
@@ -36,7 +36,7 @@ from kerotrack.api.routes.refills import router as refills_router
 from kerotrack.api.routes.settings import router as settings_router
 from kerotrack.api.routes.status import router as status_router
 from kerotrack.api.routes.stream import router as stream_router
-from kerotrack.bootstrap import get_bootstrap
+from kerotrack.bootstrap import Bootstrap, get_bootstrap
 from kerotrack.clock import local_now
 from kerotrack.db import init_engine, session_factory
 from kerotrack.db_migrate import ensure_schema
@@ -107,10 +107,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.prices = prices
     app.state.secret_key = boot.app_secret_key
 
+    mcp_server = app.state.mcp_server
+    mcp_running = mcp_server.session_manager.run() if mcp_server else nullcontext()
+
     await scheduler.start()
     mqtt_task = asyncio.create_task(mqtt.run())
     try:
-        yield
+        async with mcp_running:
+            yield
     finally:
         scheduler.shutdown()
         mqtt.stop()
@@ -154,4 +158,23 @@ def create_app() -> FastAPI:
         same_site="lax",
         session_cookie="kerotrack_session",
     )
+    app.state.mcp_server = None
+    if boot.mcp_token_file:
+        _add_mcp(app, boot)
     return app
+
+
+def _add_mcp(app: FastAPI, boot: Bootstrap) -> None:
+    # Imported here so the MCP SDK is never loaded while MCP is off.
+    from kerotrack.mcp.gate import McpGate
+    from kerotrack.mcp.server import build_mcp_app, build_server
+    from kerotrack.mcp.tokens import TokenStore
+
+    server = build_server(app.state)
+    app.state.mcp_server = server
+    # Added last, so it runs outside the session, login and CSRF layers.
+    app.add_middleware(
+        McpGate,
+        mcp_app=build_mcp_app(server, boot.mcp_allowed_hosts),
+        store=TokenStore(boot.mcp_token_file, boot.mcp_server_name),
+    )
