@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 MAX_DAYS = 730
 MAX_QUOTE_DAYS = 365
 MAX_QUOTES = 500
+MAX_SUPPLIER_TEXT = 60
 GROUPS = ("day", "week", "month")
 DAY = timedelta(days=1)
 FLAG_WINDOW_HOURS = 48
@@ -240,14 +241,30 @@ def _price_trend(trend: Mapping[str, Any], target: float | None) -> dict[str, An
     }
 
 
+def _supplier_text(text: str | None) -> str | None:
+    """A label from a supplier's site, made short, plain and one line."""
+    if text is None:
+        return None
+    plain = "".join(c for c in text if c.isprintable() or c.isspace())
+    return " ".join(plain.split())[:MAX_SUPPLIER_TEXT]
+
+
+def _supplier_date(text: str | None) -> str | None:
+    """The date a supplier gave, or null when it is anything else."""
+    try:
+        return date.fromisoformat((text or "")[:10]).isoformat()
+    except ValueError:
+        return None
+
+
 def _quote(row: Mapping[str, Any]) -> dict[str, Any]:
     total, litres = row["total_inc_vat"], row["litres"]
     return {
         "fetched_at": row["fetched_at"],
         "supplier": row["supplier"],
         "litres": litres,
-        "delivery_by": row["delivery_by"],
-        "delivery_label": row["delivery_label"],
+        "delivery_by": _supplier_date(row["delivery_by"]),
+        "delivery_label": _supplier_text(row["delivery_label"]),
         "urgent": bool(row["urgent"]),
         "total_inc_vat": total,
         "fees_inc_vat": row["fees_inc_vat"],
@@ -472,7 +489,7 @@ async def buying_advice(
         else {
             "fetched_at": best["fetched_at"],
             "supplier": best["supplier"],
-            "delivery_label": best["delivery_label"],
+            "delivery_label": _supplier_text(best["delivery_label"]),
             "total_inc_vat": best["total_inc_vat"],
             "all_in_ppl": best["ppl"],
             "ex_vat_ppl": best["ppl_effective"],
