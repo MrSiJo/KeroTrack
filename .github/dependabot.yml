@@ -49,7 +49,7 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  # Frontend Dockerfile base images (node:20-alpine, nginx:alpine).
+  # Frontend Dockerfile base images (node:22-alpine, nginx:alpine).
   - package-ecosystem: "docker"
     directory: "/frontend"
     schedule:

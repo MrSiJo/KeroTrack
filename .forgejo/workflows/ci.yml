@@ -38,7 +38,7 @@ jobs:
   frontend:
     runs-on: docker
     container:
-      image: node:20-bookworm   # the frontend Dockerfile builds on node 20
+      image: node:22-bookworm   # the frontend Dockerfile builds on node 22
     steps:
       - name: Check out
         run: |
