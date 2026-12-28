@@ -288,7 +288,7 @@ The MQTT ingest task subscribes to the topic stored in `mqtt.topic_readings`, no
 
 ### Frontend
 
-SvelteKit 2 + Tailwind 3 + ECharts. Routes in `frontend/src/routes/`, shared components in `frontend/src/lib/components/`, the typed API client in `frontend/src/lib/api.ts`. The dashboard answers "how full is the tank, what is it costing, and when will it run out?" — a hero tank silhouette, a 30-day spend / consumption chart, a cost forecast fan, and a calendar heatmap of refill events.
+SvelteKit 3 + Tailwind 4 + ECharts. Routes in `frontend/src/routes/`, shared components in `frontend/src/lib/components/`, the typed API client in `frontend/src/lib/api.ts`. The dashboard answers "how full is the tank, what is it costing, and when will it run out?" — a hero tank silhouette, a 30-day spend / consumption chart, a cost forecast fan, and a calendar heatmap of refill events.
 
 ## Storage layout
 
