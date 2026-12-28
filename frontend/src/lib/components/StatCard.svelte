@@ -29,7 +29,7 @@
 >
   <div class="text-xs font-medium text-text-label sm:text-sm">{label}</div>
   <div class="mt-1 flex flex-wrap items-baseline gap-1">
-    <span class={`min-w-0 [overflow-wrap:anywhere] ${compact ? "text-lg" : "text-xl sm:text-2xl"} font-semibold ${toneClass[tone]}`}>
+    <span class={`min-w-0 wrap-anywhere ${compact ? "text-lg" : "text-xl sm:text-2xl"} font-semibold ${toneClass[tone]}`}>
       {value}
     </span>
     {#if unit}<span class="text-xs text-text-muted">{unit}</span>{/if}

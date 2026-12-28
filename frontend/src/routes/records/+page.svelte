@@ -184,7 +184,7 @@
         From
         <input
           type="datetime-local"
-          class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text"
+          class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text"
           bind:value={sinceLocal}
           onchange={applyServerFilters}
         />
@@ -193,7 +193,7 @@
         To
         <input
           type="datetime-local"
-          class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text"
+          class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text"
           bind:value={untilLocal}
           onchange={applyServerFilters}
         />
@@ -201,29 +201,29 @@
       <div class="flex min-w-0 flex-col gap-1 text-sm text-text-muted">
         Litres
         <div class="flex gap-1">
-          <input type="number" placeholder="min" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum litres remaining" bind:value={litresMin} />
-          <input type="number" placeholder="max" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum litres remaining" bind:value={litresMax} />
+          <input type="number" placeholder="min" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum litres remaining" bind:value={litresMin} />
+          <input type="number" placeholder="max" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum litres remaining" bind:value={litresMax} />
         </div>
       </div>
       <div class="flex min-w-0 flex-col gap-1 text-sm text-text-muted">
         %
         <div class="flex gap-1">
-          <input type="number" placeholder="min" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum percentage remaining" bind:value={pctMin} />
-          <input type="number" placeholder="max" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum percentage remaining" bind:value={pctMax} />
+          <input type="number" placeholder="min" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum percentage remaining" bind:value={pctMin} />
+          <input type="number" placeholder="max" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum percentage remaining" bind:value={pctMax} />
         </div>
       </div>
       <div class="flex min-w-0 flex-col gap-1 text-sm text-text-muted">
         Used
         <div class="flex gap-1">
-          <input type="number" placeholder="min" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum litres used" bind:value={usedMin} />
-          <input type="number" placeholder="max" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum litres used" bind:value={usedMax} />
+          <input type="number" placeholder="min" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum litres used" bind:value={usedMin} />
+          <input type="number" placeholder="max" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum litres used" bind:value={usedMax} />
         </div>
       </div>
       <div class="flex min-w-0 flex-col gap-1 text-sm text-text-muted">
         Temp °C
         <div class="flex gap-1">
-          <input type="number" placeholder="min" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum temperature" bind:value={tempMin} />
-          <input type="number" placeholder="max" class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum temperature" bind:value={tempMax} />
+          <input type="number" placeholder="min" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Minimum temperature" bind:value={tempMin} />
+          <input type="number" placeholder="max" class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs text-text" step="any" aria-label="Maximum temperature" bind:value={tempMax} />
         </div>
       </div>
       <fieldset class="flex min-w-0 flex-col gap-1 text-sm text-text-muted">
@@ -288,16 +288,16 @@
               {row.temperature == null ? "—" : `${row.temperature.toFixed(1)} °C`}
             </td>
             <td class="col-span-2 lg:px-4">
-              {#if row.refill_detected === "y"}<span class="inline-block rounded bg-emerald-950 px-2 py-1 text-xs text-emerald-100">Refill</span>{/if}
-              {#if row.leak_detected === "y"}<span class="inline-block rounded bg-red-950 px-2 py-1 text-xs text-red-100">Possible leak</span>{/if}
-              {#if noise}<span class="inline-block rounded bg-amber-950 px-2 py-1 text-xs text-amber-100">Sensor noise · ignored</span>{/if}
+              {#if row.refill_detected === "y"}<span class="inline-block rounded-sm bg-emerald-950 px-2 py-1 text-xs text-emerald-100">Refill</span>{/if}
+              {#if row.leak_detected === "y"}<span class="inline-block rounded-sm bg-red-950 px-2 py-1 text-xs text-red-100">Possible leak</span>{/if}
+              {#if noise}<span class="inline-block rounded-sm bg-amber-950 px-2 py-1 text-xs text-amber-100">Sensor noise · ignored</span>{/if}
               {#if !noise && row.refill_detected !== "y" && row.leak_detected !== "y"}
                 <span class="hidden text-text-muted lg:inline">—</span>
               {/if}
             </td>
             <td class="col-start-2 row-start-1 row-end-3 text-right lg:px-3">
               <details class="relative" name="reading-actions">
-                <summary class="ml-auto grid size-11 cursor-pointer list-none place-items-center rounded hover:bg-bg-elev" aria-label={`Actions for ${row.date}`}>•••</summary>
+                <summary class="ml-auto grid size-11 cursor-pointer list-none place-items-center rounded-sm hover:bg-bg-elev" aria-label={`Actions for ${row.date}`}>•••</summary>
                 <button class="absolute right-0 top-full z-10 min-h-11 whitespace-nowrap rounded-lg border border-border bg-red-950 px-4 text-red-100 shadow-lg"
                   onclick={(e) => {
                     const details = e.currentTarget.closest("details");
@@ -319,12 +319,12 @@
     {/if}
     <footer class="flex items-center justify-end gap-2 border-t border-border px-4 py-3 text-xs">
       <button
-        class="rounded border border-border px-3 py-2 text-sm disabled:opacity-50"
+        class="rounded-sm border border-border px-3 py-2 text-sm disabled:opacity-50"
         onclick={prev}
         disabled={offset === 0 || loading}>← Newer</button
       >
       <button
-        class="rounded border border-border px-3 py-2 text-sm disabled:opacity-50"
+        class="rounded-sm border border-border px-3 py-2 text-sm disabled:opacity-50"
         onclick={next}
         disabled={offset + limit >= total || loading}>Older →</button
       >

@@ -80,7 +80,7 @@
 
 {#if !hasData}
   <div
-    class="flex items-center justify-center rounded border border-border bg-bg-panel text-xs text-text-subtle"
+    class="flex items-center justify-center rounded-sm border border-border bg-bg-panel text-xs text-text-subtle"
     style="height: {height};"
   >
     No price history yet

@@ -211,7 +211,7 @@
   </ol>
 
   {#if error}
-    <p role="alert" tabindex="-1" bind:this={alert} class="mt-4 text-sm text-brand-red [overflow-wrap:anywhere]">{error}</p>
+    <p role="alert" tabindex="-1" bind:this={alert} class="mt-4 text-sm text-brand-red wrap-anywhere">{error}</p>
   {/if}
 
   {#if !loaded}
@@ -233,44 +233,44 @@
             <p class="text-sm text-text-muted">Enter the MQTT broker your gateway uses to send tank readings. You can change these details later in Settings.</p>
             <label class="block min-w-0">
               <span class="text-sm text-text-muted">Host</span>
-              <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" required bind:value={mqttBroker} placeholder="e.g. mqtt.lan" />
+              <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" required bind:value={mqttBroker} placeholder="e.g. mqtt.lan" />
             </label>
             <div class="grid grid-cols-2 gap-3">
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Port</span>
-                <input type="number" required class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" min="1" max="65535" bind:value={mqttPort} />
+                <input type="number" required class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" min="1" max="65535" bind:value={mqttPort} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Username</span>
-                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttUsername} />
+                <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttUsername} />
               </label>
             </div>
             <label class="block min-w-0">
               <span class="text-sm text-text-muted">Broker password</span>
-              <input type="password" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttPassword} autocomplete="new-password" />
+              <input type="password" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={mqttPassword} autocomplete="new-password" />
               <span class="mt-1 block text-xs text-text-muted">Leave blank to keep the current password or if none is needed.</span>
             </label>
             <label class="block min-w-0">
               <span class="text-sm text-text-muted">Incoming readings topic</span>
-              <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" required bind:value={mqttTopicReadings} placeholder="lilygo/+/RTL_433toMQTT/Oil-SonicAdv/+" />
+              <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" required bind:value={mqttTopicReadings} placeholder="lilygo/+/RTL_433toMQTT/Oil-SonicAdv/+" />
               <span class="mt-1 block text-xs text-text-muted">The default works with LilyGO and OpenMQTTGateway. Each <code>+</code> matches one part of the topic, such as the sensor ID.</span>
             </label>
 
-            <details class="rounded border border-border bg-bg-elev/50 px-3 py-2">
+            <details class="rounded-sm border border-border bg-bg-elev/50 px-3 py-2">
               <summary class="cursor-pointer text-sm text-text-muted hover:text-text">Advanced output topics</summary>
               <div class="mt-3 space-y-3">
                 <p class="text-xs text-text-subtle">KeroTrack sends readings, forecasts and costs to these topics. Keep the defaults for KeroDisplay and Home Assistant.</p>
                 <label class="block min-w-0">
                   <span class="text-sm text-text-muted">Level topic (publish)</span>
-                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicReadingsPublish} />
+                  <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicReadingsPublish} />
                 </label>
                 <label class="block min-w-0">
                   <span class="text-sm text-text-muted">Analysis topic (publish)</span>
-                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicAnalytics} />
+                  <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicAnalytics} />
                 </label>
                 <label class="block min-w-0">
                   <span class="text-sm text-text-muted">Cost analysis topic (publish)</span>
-                  <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicCostanalysis} />
+                  <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm font-mono text-text" bind:value={mqttTopicCostanalysis} />
                 </label>
               </div>
             </details>
@@ -282,19 +282,19 @@
             <div class="grid grid-cols-2 gap-3">
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Capacity (L)</span>
-                <input type="number" required class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" step="any" bind:value={tankCapacity} />
+                <input type="number" required class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" step="any" bind:value={tankCapacity} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Length (cm)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankLength} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankLength} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Width (cm)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankWidth} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankWidth} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Height (cm)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankHeight} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={tankHeight} />
               </label>
             </div>
           </section>
@@ -305,27 +305,27 @@
             <div class="grid grid-cols-2 gap-3">
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Model</span>
-                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerModel} placeholder="e.g. Worcester Greenstar" />
+                <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerModel} placeholder="e.g. Worcester Greenstar" />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Burner</span>
-                <input class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerBurner} />
+                <input class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerBurner} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Nozzle (gph)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerNozzle} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerNozzle} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Efficiency %</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerEfficiency} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerEfficiency} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Input (kW)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerInputKw} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerInputKw} />
               </label>
               <label class="block min-w-0">
                 <span class="text-sm text-text-muted">Output (kW)</span>
-                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerOutputKw} />
+                <input type="number" required step="any" class="mt-1 min-w-0 w-full rounded-sm border border-border-strong bg-bg-elev px-2 py-2 text-base sm:text-sm text-text" bind:value={boilerOutputKw} />
               </label>
             </div>
           </section>
@@ -335,7 +335,7 @@
         <footer class="mt-4 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            class="rounded border border-border px-3 py-1.5 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
+            class="rounded-sm border border-border px-3 py-1.5 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
             onclick={() => moveTo(step - 1)}
             disabled={step === 1}
           >

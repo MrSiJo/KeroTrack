@@ -150,7 +150,7 @@
     {#each Array(10) as _, i}
       {@const lit = i < bars}
       <div
-        class="flex-1 rounded-sm"
+        class="flex-1 rounded-xs"
         class:bg-brand-blue={lit && i >= 2}
         class:bg-brand-amber={lit && i === 1}
         class:bg-brand-red={lit && i === 0}

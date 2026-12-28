@@ -62,7 +62,7 @@
   <div class="mt-3 flex items-center gap-3">
     <button
       type="button"
-      class="rounded border border-border px-3 py-1 text-sm text-text-muted hover:text-brand-blue disabled:opacity-50"
+      class="rounded-sm border border-border px-3 py-1 text-sm text-text-muted hover:text-brand-blue disabled:opacity-50"
       disabled={calibrating}
       onclick={calibrate}
     >

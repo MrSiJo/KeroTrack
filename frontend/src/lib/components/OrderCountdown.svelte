@@ -144,7 +144,7 @@
 {:else if linkToBuying}
   <a
     href="/buying"
-    class={`block rounded-xl border bg-bg-panel p-4 sm:p-5 transition hover:ring-1 hover:ring-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 focus-visible:ring-offset-bg-page ${stateToneClass(data?.state)}`}
+    class={`block rounded-xl border bg-bg-panel p-4 sm:p-5 transition hover:ring-1 hover:ring-brand-blue focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 focus-visible:ring-offset-bg-page ${stateToneClass(data?.state)}`}
   >
     {#if data}{@render body(data)}{:else}<span class="text-sm text-text-muted">Loading order countdown...</span>{/if}
   </a>

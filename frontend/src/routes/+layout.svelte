@@ -105,7 +105,7 @@
           <ThemeToggle />
         </div>
       </header>
-      <main class="mx-auto max-w-screen-2xl px-4 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] md:p-6">
+      <main class="mx-auto max-w-(--breakpoint-2xl) px-4 pt-4 pb-[calc(6rem+env(safe-area-inset-bottom))] md:p-6">
         {@render children?.()}
       </main>
     </div>

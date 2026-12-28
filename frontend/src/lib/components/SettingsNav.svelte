@@ -20,13 +20,13 @@
   <label for="settings-query" class="block font-medium">Search all settings</label>
   <div class="flex items-center gap-2">
     <input id="settings-query" type="search" placeholder="Name or keyword"
-      class="w-full min-w-0 rounded border border-border bg-bg-elev px-3 py-2 text-sm"
+      class="w-full min-w-0 rounded-sm border border-border bg-bg-elev px-3 py-2 text-sm"
       bind:value={$search} />
     {#if $search}
       <button class="py-2 underline" onclick={() => search.set("")}>Clear</button>
     {/if}
   </div>
-  <select aria-label="Settings category" class="w-full rounded border border-border bg-bg-elev text-sm lg:hidden"
+  <select aria-label="Settings category" class="w-full rounded-sm border border-border bg-bg-elev text-sm lg:hidden"
     value={$search.trim() ? "" : $activeGroup} onchange={(event) => setActive(event.currentTarget.value)}>
     {#if $search.trim()}<option disabled value="">Search results</option>{/if}
     {#each sections as section}
@@ -42,7 +42,7 @@
       <div class="border-t border-border pt-3">
         <h2 class="mb-1 px-2 font-semibold">{section.label}</h2>
         {#each section.groups as group}
-          <button class="block w-full rounded px-2 py-2 text-left text-text-muted hover:bg-bg-elev aria-pressed:bg-bg-elev aria-pressed:text-text"
+          <button class="block w-full rounded-sm px-2 py-2 text-left text-text-muted hover:bg-bg-elev aria-pressed:bg-bg-elev aria-pressed:text-text"
             aria-pressed={!$search.trim() && $activeGroup === group} onclick={() => setActive(group)}>
             {groupLabel(group)}
           </button>

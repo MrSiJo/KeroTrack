@@ -45,7 +45,7 @@
     Username
     <input
       type="text"
-      class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
+      class="mt-1 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
       bind:value={username}
       autocomplete="username"
       required
@@ -56,7 +56,7 @@
     Password
     <input
       type="password"
-      class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
+      class="mt-1 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
       bind:value={password}
       autocomplete="new-password"
       required
@@ -67,7 +67,7 @@
     Confirm password
     <input
       type="password"
-      class="mt-1 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
+      class="mt-1 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm text-text"
       bind:value={confirm}
       autocomplete="new-password"
       required
@@ -80,7 +80,7 @@
 
   <button
     type="submit"
-    class="mt-5 w-full rounded bg-brand-blue px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-blue-2 disabled:opacity-60"
+    class="mt-5 w-full rounded-sm bg-brand-blue px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-blue-2 disabled:opacity-60"
     disabled={submitting}
   >
     {submitting ? "Creating…" : "Create account"}

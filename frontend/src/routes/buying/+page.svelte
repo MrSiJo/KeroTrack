@@ -111,7 +111,7 @@
   </div>
 
   {#if error}
-    <p role="alert" class="rounded border border-brand-red p-3 text-sm text-brand-red [overflow-wrap:anywhere]">
+    <p role="alert" class="rounded-sm border border-brand-red p-3 text-sm text-brand-red wrap-anywhere">
       Could not load buying data: {error}
     </p>
   {/if}
@@ -162,7 +162,7 @@
       {:else}
         <ul class="space-y-3 lg:hidden">
           {#each rows as r (r.id)}
-            <li class="rounded-lg border border-border bg-bg-panel p-4 text-sm [overflow-wrap:anywhere]">
+            <li class="rounded-lg border border-border bg-bg-panel p-4 text-sm wrap-anywhere">
               <div class="flex items-baseline justify-between gap-3">
                 <h3 class="font-semibold">{supplierName(r.supplier)}</h3>
                 <span class="shrink-0 text-xs text-text-muted">{formatAge(r.fetched_at, now)}</span>
@@ -213,7 +213,7 @@
                     <td class="px-3 py-1.5">
                       {r.delivery_label ?? "n/a"}
                       {#if r.urgent}
-                        <span class="ml-1 rounded bg-bg-elev px-1.5 py-0.5 text-[10px] text-brand-amber">
+                        <span class="ml-1 rounded-sm bg-bg-elev px-1.5 py-0.5 text-[10px] text-brand-amber">
                           faster
                         </span>
                       {/if}

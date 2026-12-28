@@ -142,7 +142,7 @@
     <div
       role="radiogroup"
       aria-label="Date range"
-      class="inline-flex overflow-hidden rounded border border-border bg-bg-panel"
+      class="inline-flex overflow-hidden rounded-sm border border-border bg-bg-panel"
     >
       {#each RANGES as r (r.days)}
         <button
@@ -164,7 +164,7 @@
 
   {#if error}
     <div
-      class="rounded border border-brand-red/40 bg-red-950/40 px-3 py-2 text-xs text-brand-red"
+      class="rounded-sm border border-brand-red/40 bg-red-950/40 px-3 py-2 text-xs text-brand-red"
     >
       Failed to load readings: {error}
     </div>

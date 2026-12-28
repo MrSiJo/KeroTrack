@@ -218,8 +218,8 @@
             <div>
               {fmtCost(metric.value)}
               {#if metric.value != null}
-                <div class="mt-1 h-1.5 rounded bg-bg-elev">
-                  <div class={`h-full rounded ${metric.colour}`} style:width={`${metric.max ? metric.value / metric.max * 100 : 0}%`}></div>
+                <div class="mt-1 h-1.5 rounded-sm bg-bg-elev">
+                  <div class={`h-full rounded-sm ${metric.colour}`} style:width={`${metric.max ? metric.value / metric.max * 100 : 0}%`}></div>
                 </div>
               {/if}
             </div>
@@ -265,7 +265,7 @@
                 <td class="px-3 py-1.5 text-xs">
                   {#if isTruthy(p.used_actual_cost)}
                     <span
-                      class="inline-flex items-center gap-1 rounded border border-brand-emerald/40 bg-brand-emerald/10 px-1.5 py-0.5 text-[10px] font-medium text-brand-emerald"
+                      class="inline-flex items-center gap-1 rounded-sm border border-brand-emerald/40 bg-brand-emerald/10 px-1.5 py-0.5 text-[10px] font-medium text-brand-emerald"
                       title="Cost calculated from invoiced refill amount"
                     >
                       <span aria-hidden="true">✓</span> invoiced

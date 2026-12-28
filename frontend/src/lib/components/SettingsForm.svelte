@@ -168,7 +168,7 @@
   }
 </script>
 
-<section class="min-w-0 rounded-lg [overflow-wrap:anywhere] border border-border bg-bg-panel">
+<section class="min-w-0 rounded-lg wrap-anywhere border border-border bg-bg-panel">
   <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
     <div>
       <div class="text-base font-semibold">
@@ -183,7 +183,7 @@
     {#if !$search.trim() && $activeGroup !== "account" && $activeGroup !== "maintenance"}
       <button
         type="button"
-        class="rounded border border-border px-2 py-1 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
+        class="rounded-sm border border-border px-2 py-1 text-xs text-text-muted hover:border-border-strong hover:text-text disabled:opacity-50"
         onclick={resetGroup}
         disabled={resettingGroup}
       >
@@ -198,7 +198,7 @@
       <input
         type="password"
         aria-label="Current password" placeholder="Current password"
-        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={oldPassword}
         autocomplete="current-password"
         required
@@ -206,7 +206,7 @@
       <input
         type="password"
         aria-label="New password (min 12 chars)" placeholder="New password (min 12 chars)"
-        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={newPassword}
         autocomplete="new-password"
         required
@@ -214,7 +214,7 @@
       <input
         type="password"
         aria-label="Confirm new password" placeholder="Confirm new password"
-        class="min-w-0 w-full rounded border border-border bg-bg-elev px-2 py-1.5 text-sm"
+        class="min-w-0 w-full rounded-sm border border-border bg-bg-elev px-2 py-1.5 text-sm"
         bind:value={confirmPassword}
         autocomplete="new-password"
         required
@@ -223,7 +223,7 @@
       {#if pwOk}<p class="text-xs text-brand-emerald">Password updated.</p>{/if}
       <button
         type="submit"
-        class="w-fit rounded bg-brand-blue px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+        class="w-fit rounded-sm bg-brand-blue px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
         disabled={pwSubmitting}
       >
         {pwSubmitting ? "Updating…" : "Update password"}
@@ -253,7 +253,7 @@
             {#if item.key === "notifications.apprise_urls"}
               {@const lines = Array.isArray(display(item)) ? (display(item) as string[]).join("\n") : ""}
               <textarea id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
-                class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-full rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 rows="3"
                 placeholder="One URL per line, e.g. gotify://gotify.lan/AbC123"
                 oninput={(e) => {
@@ -265,7 +265,7 @@
               >
             {:else if item.key === "web.theme_default"}
               <select id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
-                class="w-32 rounded border border-border bg-bg-elev px-2 py-1 text-xs"
+                class="w-32 rounded-sm border border-border bg-bg-elev px-2 py-1 text-xs"
                 value={display(item) as string}
                 onchange={(e) => onChange(item.key, (e.currentTarget as HTMLSelectElement).value)}
               >
@@ -281,7 +281,7 @@
               />
             {:else if item.value_type === "json"}
               <textarea id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
-                class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-full rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 rows="2"
                 oninput={(e) => {
                   try {
@@ -296,7 +296,7 @@
               <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="password"
                 placeholder="(unchanged — type to set new value)"
-                class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-full rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 oninput={(e) => onChange(item.key, (e.currentTarget as HTMLInputElement).value)}
               />
             {:else if item.value_type === "cron"}
@@ -304,7 +304,7 @@
               {@const fires = nextCronFires(cronValue)}
               <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="text"
-                class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-full rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 value={cronValue}
                 oninput={(e) => onChange(item.key, (e.currentTarget as HTMLInputElement).value)}
               />
@@ -328,7 +328,7 @@
               <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="number"
                 step={def?.step ?? (item.value_type === "int" ? 1 : "any")}
-                class="w-32 rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-32 rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 value={display(item) as number}
                 oninput={(e) => {
                   const raw = (e.currentTarget as HTMLInputElement).value;
@@ -338,7 +338,7 @@
             {:else}
               <input id={`setting-${item.key}`} aria-describedby={def?.description ? `help-${item.key}` : undefined}
                 type="text"
-                class="w-full rounded border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
+                class="w-full rounded-sm border border-border bg-bg-elev px-2 py-1 font-mono text-xs"
                 value={display(item) as string}
                 oninput={(e) => onChange(item.key, (e.currentTarget as HTMLInputElement).value)}
               />

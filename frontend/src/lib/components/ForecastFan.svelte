@@ -346,7 +346,7 @@
 
 {#if !history || history.length === 0 || (horizonDays > 0 && (!Number.isFinite(meanDailyL) || meanDailyL <= 0))}
   <div
-    class="flex items-center justify-center rounded border border-border bg-bg-panel text-xs text-text-subtle"
+    class="flex items-center justify-center rounded-sm border border-border bg-bg-panel text-xs text-text-subtle"
     style="height: {height};"
   >
     {horizonDays > 0 ? "Not enough history to build a forecast yet" : "No readings in the last year yet"}

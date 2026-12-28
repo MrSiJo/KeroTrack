@@ -53,17 +53,17 @@
 
   <div class="min-w-0 space-y-4">
     {#if reading?.leak_detected === "y"}
-      <p class="rounded bg-red-950 px-3 py-2 font-medium text-red-100">Possible leak detected. Check the tank.</p>
+      <p class="rounded-sm bg-red-950 px-3 py-2 font-medium text-red-100">Possible leak detected. Check the tank.</p>
     {/if}
     {#if reading?.refill_detected === "y"}
-      <p class="rounded bg-emerald-950 px-3 py-2 text-emerald-100">Refill detected</p>
+      <p class="rounded-sm bg-emerald-950 px-3 py-2 text-emerald-100">Refill detected</p>
     {/if}
     {#if pct != null && pct <= lowThreshold}
-      <p class="rounded px-3 py-2 text-white" class:bg-red-900={pct <= lowThreshold / 2} class:bg-amber-900={pct > lowThreshold / 2}>
+      <p class="rounded-sm px-3 py-2 text-white" class:bg-red-900={pct <= lowThreshold / 2} class:bg-amber-900={pct > lowThreshold / 2}>
         {pct <= lowThreshold / 2 ? "Critical oil level" : "Low oil level"} · Check delivery times
       </p>
     {/if}
-    <a href="/forecast" class="block rounded group">
+    <a href="/forecast" class="block rounded-sm group">
       <div class="text-sm text-text-muted">Estimated reserve date</div>
       <div class="mt-1 flex flex-wrap items-baseline gap-x-3">
         {#if daysRemaining != null}
@@ -76,12 +76,12 @@
       <span class="mt-1 block text-sm text-text-muted group-hover:underline">View forecast →</span>
     </a>
     <div class="grid grid-cols-2 gap-3 border-t border-border pt-4">
-      <a href="/trends" class="group rounded">
+      <a href="/trends" class="group rounded-sm">
         <div class="text-sm text-text-muted">Average daily use</div>
         <div class="my-1 text-xl font-semibold sm:text-2xl">{average == null ? "—" : `${average.toFixed(1)} L`}</div>
         <span class="text-sm text-text-muted group-hover:underline">Usage trends →</span>
       </a>
-      <a href="/costs" class="group rounded">
+      <a href="/costs" class="group rounded-sm">
         <div class="text-sm text-text-muted">Estimated fill cost</div>
         <div class="my-1 text-xl font-semibold sm:text-2xl">{cost != null && Number.isFinite(cost) ? `£${cost.toFixed(0)}` : "—"}</div>
         <span class="text-sm text-text-muted group-hover:underline">{reading?.current_ppl != null ? `${reading.current_ppl.toFixed(2)}p/L` : "View costs"} →</span>
