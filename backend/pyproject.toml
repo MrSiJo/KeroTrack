@@ -28,7 +28,7 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "sse-starlette>=2.1",
     "slowapi>=0.1.9",
-    "mcp==2.3.0",
+    "mcp==2.4.1",
 ]
 
 [project.optional-dependencies]
