@@ -1,5 +1,47 @@
 # Changelog
 
+## [1.4.0](https://github.com/MrSiJo/KeroTrack/compare/v1.3.0...v1.4.0) (2026-12-29)
+
+
+### Features
+
+* **buying:** add a hedged guide to when the price trigger might be reached ([fc544b7](https://github.com/MrSiJo/KeroTrack/commit/fc544b72379b24f36aa66bd4f09859a593e9e28e))
+* **buying:** compare the buy trigger with the real price per litre ([d9b1305](https://github.com/MrSiJo/KeroTrack/commit/d9b13050c1a0ca8ecd52fa458a59b8b23be1efac))
+* **buying:** explain delivery decisions and foreground the reserve forecast ([08c4ebc](https://github.com/MrSiJo/KeroTrack/commit/08c4ebce45673a6893e15abb7233943adbe41e3c))
+* **buying:** gate scheduled quotes and publish dated display advice ([2ed12d5](https://github.com/MrSiJo/KeroTrack/commit/2ed12d5d377121155afb9dcf5f12d5b02e1b1017))
+* compare hybrid and normal winter forecasts without changing buying advice ([cd46e70](https://github.com/MrSiJo/KeroTrack/commit/cd46e700498a7b6fdfdbe9f585d1f36972aa3a0c))
+* **dashboard:** centre the tank, reserve forecast and daily price history ([522cbd3](https://github.com/MrSiJo/KeroTrack/commit/522cbd32a97116d3dea5954a95449fc747e7a715))
+* **forecast:** draw a dotted usage trend through sensor glitches ([7848a74](https://github.com/MrSiJo/KeroTrack/commit/7848a743d6ce106b5def7df3ad4854ed5cc049b6))
+* **forecast:** drive the usage trend from the Nest heating model ([2c3046b](https://github.com/MrSiJo/KeroTrack/commit/2c3046b4782680544551c4e8721c72fbf10e1661))
+* **history:** reconcile usage across refills and simplify charts and filters ([8357b9b](https://github.com/MrSiJo/KeroTrack/commit/8357b9b0a1b4e2e7c062e8f349cd4e07afb3693a))
+* **level:** smooth tank displays with a 24-hour trimmed mean and preserve raw detection ([ffa8537](https://github.com/MrSiJo/KeroTrack/commit/ffa8537265211cfd76fa5187243fa7f8322a4e59))
+* **mcp:** add bearer token file and CLI ([606eed4](https://github.com/MrSiJo/KeroTrack/commit/606eed4fd457a6d9ac30d0bfc34052172a3bb876))
+* **mcp:** add read functions for status, buying and history ([440a1b5](https://github.com/MrSiJo/KeroTrack/commit/440a1b596c00383ed12e22f38dfaf661da9f9943))
+* **mcp:** expose eight read only tools ([9843fe5](https://github.com/MrSiJo/KeroTrack/commit/9843fe559d333cb922c1623aaa51679dfafc5920))
+* **mcp:** label every tool as read only, safe to repeat and closed ([52f7707](https://github.com/MrSiJo/KeroTrack/commit/52f7707e44808929e7b44588aa374351be4158f7))
+* **mcp:** serve a token gated MCP endpoint ([483dae9](https://github.com/MrSiJo/KeroTrack/commit/483dae99874ad93bb42e9faccb8e40934d1bfe78))
+* **quotes:** add The Heating Oil Company, NWF, Western Fuel and BoilerJuice quotes ([8a1dbc7](https://github.com/MrSiJo/KeroTrack/commit/8a1dbc75dbf4bd40a884ace00fcec5de15251279))
+* **settings:** organise setup, preferences and sensor diagnostics ([897fd0c](https://github.com/MrSiJo/KeroTrack/commit/897fd0c4b959aa8659ccbe37494700d8e7de887c))
+* tank depth profile, confirmed refills, history rebuild and sensor watchdog ([7c12f42](https://github.com/MrSiJo/KeroTrack/commit/7c12f420313ef60d91b72e01bcba4f1b69a119ff))
+* **ui:** adapt navigation and reading status to phones and desktop ([983710c](https://github.com/MrSiJo/KeroTrack/commit/983710c7e9934c96e18c8196f7b70e771ab2fa71))
+* **ui:** name the new quote suppliers on the Buying page ([62666d3](https://github.com/MrSiJo/KeroTrack/commit/62666d3323ea214daf932016993f942459dbaad9))
+* **ui:** reorder the Buying quotes table to read towards the total ([9320c86](https://github.com/MrSiJo/KeroTrack/commit/9320c869be3078f2bd8fd977c874fa483bbf5f0d))
+* **ui:** show the all in price per litre on the Buying quotes table ([511bc97](https://github.com/MrSiJo/KeroTrack/commit/511bc97f0bf7c39ceaf046b9fbc327195d45fdcb))
+
+
+### Bug Fixes
+
+* **buying:** keep the all in best price to 4 decimals ([02964af](https://github.com/MrSiJo/KeroTrack/commit/02964af8126b7a63a0dd04f2bab82bdfb4cf60a7))
+* **ingest:** trust a rise after a sensor gap only when delivery sized ([2ecc13a](https://github.com/MrSiJo/KeroTrack/commit/2ecc13a44588f08b217a56bbe1dda316d2f244ff))
+* **mcp:** clean supplier delivery text before returning it ([bf8ed09](https://github.com/MrSiJo/KeroTrack/commit/bf8ed09100ead77c530c49bb8e665f494f4f9f64))
+* **mcp:** hide since refill figures only when a newer delivery is known ([3b9ab4f](https://github.com/MrSiJo/KeroTrack/commit/3b9ab4f9955e93532ca9c5615bb5961218445313))
+* **mcp:** keep answers true when data is missing or old ([47e207d](https://github.com/MrSiJo/KeroTrack/commit/47e207decd1e363ea924d9d634b302c22bcc0e91))
+* **mcp:** refuse requests that would hold up a stop ([f3e49c5](https://github.com/MrSiJo/KeroTrack/commit/f3e49c50a7bd1a017f9b90b41f2680dfacb4c9e5))
+* **mcp:** return named columns only and state the price basis ([b39d033](https://github.com/MrSiJo/KeroTrack/commit/b39d0332270cbc3d11d127054d46694a509a7b05))
+* **mcp:** say what a null means and when no target is set ([6c45059](https://github.com/MrSiJo/KeroTrack/commit/6c4505986194b2bc7431d15eff6ad44b268d9bcf))
+* **quotes:** label The Heating Oil Company's headline offer "Standard" ([f76e37d](https://github.com/MrSiJo/KeroTrack/commit/f76e37dcf252629e5426e70dff3a6a16b867d0ee))
+* **quotes:** poll suppliers concurrently, never retry email suppliers, chart best per day ([8f74478](https://github.com/MrSiJo/KeroTrack/commit/8f74478aae8908a711f556054fbbe586f02cd738))
+
 ## [1.3.0](https://github.com/MrSiJo/KeroTrack/compare/v1.2.0...v1.3.0) (2026-10-05)
 
 
