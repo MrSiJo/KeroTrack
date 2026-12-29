@@ -1,185 +1,134 @@
 # Working in this repo
 
-## Security contract — non-negotiable
+Public repo. Deployment specifics (host, broker, paths) live in the gitignored
+`CLAUDE.local.md`, never here. Read `docs/claude-notes.md` before touching
+sensor ingest, noise/refill detection or consumption analysis.
 
-These guarantees are pinned by `backend/tests/api/test_security_invariants.py`
-and enforced by the `.pre-commit-config.yaml` hooks. If a change you're making
-collides with one of them, the right move is almost always to adjust the
-change, not the contract.
+## Security contract (non negotiable)
+
+Pinned by `backend/tests/api/test_security_invariants.py` and the pre-commit
+hooks. If a change collides with one of these, adjust the change, not the
+contract.
 
 ### Endpoints
-- Every new `/api/*` route requires authentication. The only exempt paths
-  are listed in `backend/kerotrack/api/auth_middleware.py::EXEMPT_PATHS` —
-  do not extend that set without explicit user sign-off.
-- Mutating verbs (`POST`/`PUT`/`PATCH`/`DELETE`) on authenticated routes are
-  CSRF-checked by `api/csrf.py::CSRFMiddleware`. The frontend sends the token
-  via `X-CSRF-Token`. Pre-flight + login routes are the only legitimate
-  exemptions; anything else needs the token.
-- `/api/setup` is one-shot. The race-safe enforcement lives in
+* Every new `/api/*` route requires authentication. Exempt paths are
+  `api/auth_middleware.py::EXEMPT_PATHS`; do not extend that set without
+  explicit user sign off.
+* Mutating verbs on authenticated routes are CSRF checked by
+  `api/csrf.py::CSRFMiddleware` (frontend sends `X-CSRF-Token`). Pre-flight and
+  login are the only legitimate exemptions.
+* `/api/setup` is one shot, enforced race safely in
   `services/auth_service.py::bootstrap_user`. A second successful setup is a
-  bug, not a feature — even if usernames or payloads differ.
+  bug, whatever the payload.
 
 ### Auth + secrets
-- Passwords are hashed with Argon2id via `security/crypto.py`. Don't
-  introduce plaintext comparisons or alternative hashes.
-- Password policy minimum is `MIN_PASSWORD_LENGTH = 12` in
-  `services/auth_service.py`. The Pydantic bodies in
-  `api/routes/auth.py` mirror this with `min_length=12` on `setup` and
-  `change-password` (login is intentionally `min_length=1` to let legacy
-  short passwords still authenticate for rotation).
-- `APP_SECRET_KEY` lives only in `.env`. It must be ≥32 chars and not a
-  placeholder; `bootstrap.py::Bootstrap._validate_secret_key` enforces this.
-  Never commit `.env`. Never log the key. Never read it from any other
-  source.
-- Other operational secrets (MQTT password, Apprise URLs) live in the
-  `settings` table with `is_secret=True` so they redact on read and in the
-  audit log. New secret-bearing settings must set this flag.
+* Argon2id via `security/crypto.py`; no plaintext comparisons or other hashes.
+* `MIN_PASSWORD_LENGTH = 12` in `services/auth_service.py`, mirrored by
+  `min_length=12` on `setup` and `change-password` bodies (login is
+  `min_length=1` on purpose so legacy short passwords can still rotate).
+* `APP_SECRET_KEY` lives only in `.env`, must be ≥32 chars and not a
+  placeholder (`bootstrap.py::Bootstrap._validate_secret_key`). Never commit,
+  log, or read it from anywhere else.
+* Operational secrets live in the `settings` table with `is_secret=True` so
+  they redact on read and in the audit log. New secret bearing settings must
+  set the flag. Deployment specific values (postcode, quote email pattern,
+  broker address) exist only in the prod settings table, never in the repo.
 
 ### Cookies + transport
-- The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when
-  `SESSION_COOKIE_SECURE=true` (default). The deployment terminates TLS at
-  nginx-proxy-manager; backend traffic from NPM is HTTP but the cookie's
-  `Secure` flag still applies to the browser↔NPM hop. Tests opt out by
-  setting `SESSION_COOKIE_SECURE=false`.
+* Session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` when
+  `SESSION_COOKIE_SECURE=true` (default; TLS terminates at the reverse proxy).
+  Tests opt out with `SESSION_COOKIE_SECURE=false`.
+* **CSP:** the full CSP (with the inline bootstrap script hash) is emitted by
+  SvelteKit `kit.csp` hash mode as a meta tag. The nginx header carries only
+  `object-src` / `base-uri` / `frame-ancestors`. Never put `script-src` back in
+  `frontend/nginx-frontend.conf`: it blanked the whole UI for three months.
 
 ### Rate limiting
-- `slowapi` rate-limits `POST /api/setup`, `POST /api/auth/login` and
-  `POST /api/auth/change-password` at `5/minute`. Wired in
-  `api/rate_limit.py` and registered in `main.py`. Tests disable with
-  `app.state.limiter.enabled = False`.
-- The key is the immediate peer's IP **unless** uvicorn is told to trust
-  `X-Forwarded-For`: `forwarded_allow_ips` defaults to `127.0.0.1`, and in
-  the compose deployment the peer is the frontend nginx container, so by
-  default all clients share ONE 5/minute bucket keyed on the nginx
-  container IP. For per-client buckets, set `FORWARDED_ALLOW_IPS` in the
-  deploy host's `.env` to the frontend container's IP (or the compose
-  network subnet, CIDR) — see the `environment` note in `compose.yaml`.
-  Keep it narrow: the backend port is also published on the host, so a
-  wide trust range lets direct callers spoof XFF to rotate buckets. nginx
-  *sets* (not appends) XFF to `$remote_addr`, so clients can't inject
-  their own value through the proxy.
+* `slowapi` limits setup, login and change-password at `5/minute`
+  (`api/rate_limit.py`). Tests disable with `app.state.limiter.enabled = False`.
+* Keyed on the immediate peer IP unless uvicorn trusts `X-Forwarded-For`
+  (`FORWARDED_ALLOW_IPS`, default `127.0.0.1`), so by default every client
+  shares ONE bucket keyed on the nginx container. Keep any trust range narrow:
+  the backend port is also published, so a wide range lets callers spoof XFF.
 
 ### Outbound HTTP / SSRF
-- The price scraper (`prices/scraper.py`) and Apprise notifier reach URLs
-  that come from settings. Any new feature that fetches a user-supplied URL
-  must apply scheme validation (`http`/`https` only) at minimum, and an
-  allowlist where feasible. Don't proxy arbitrary URLs through the backend.
+* The price scraper and Apprise notifier reach URLs from settings. Any new
+  user supplied URL fetch needs `http`/`https` scheme validation at minimum and
+  an allowlist where feasible. The Apprise guard allows RFC 1918 hosts (LAN
+  Gotify) but still blocks loopback, link local and metadata addresses.
 
 ### Database access
-- All ORM access is parameter-bound. The only f-string SQL is:
-  - `migration/v1_to_v2.py`: a CLI-only path against a hardcoded table set.
-  - `db_migrate.ensure_columns`: two statements (`PRAGMA table_info` and
-    `ALTER TABLE ... ADD COLUMN`) built from code-defined names only; the
-    table and column names must pass `str.isidentifier()` and the column
-    type must be in `_ALLOWED_TYPES`, else it raises `ValueError`.
+* All ORM access is parameter bound. The only f-string SQL is
+  `migration/v1_to_v2.py` (CLI only, hardcoded tables) and
+  `db_migrate.ensure_columns` (identifier checked names, `_ALLOWED_TYPES`),
+  each annotated `# nosec B608  # noqa: S608`. Don't add others.
 
-  Each is annotated `# nosec B608  # noqa: S608`. Don't add others.
-
-## Pre-commit
-
-Install once:
+## Pre-commit and tests
 
 ```bash
-pre-commit install
-```
-
-What runs on every commit:
-- **gitleaks** — scans the diff for accidentally-committed secrets
-- **bandit** — Python security linter against `backend/kerotrack`
-- **ruff** with the `S` ruleset (flake8-bandit equivalent)
-- **forbid-environment-ips** — blocks RFC 1918 IPv4 literals being
-  committed (use the `settings` table for deployment-specific addresses)
-
-Run them all on demand:
-
-```bash
+pre-commit install                    # gitleaks, bandit, ruff S, forbid-environment-ips
 pre-commit run --all-files
+cd backend && python -m pytest -q     # use the repo root .venv
+python -m pytest backend/tests/api/test_security_invariants.py -q   # ~7s; also a manual-stage hook
+cd frontend && npm test && npm run build
 ```
 
-The `security-invariants` test suite is wired as a manual-stage hook so
-it doesn't depend on pre-commit's isolated env (which would need every
-backend dep installed). Run it from the active venv before merging
-significant changes:
+* `forbid-environment-ips` blocks RFC 1918 literals everywhere except `docs/`.
+* If gitleaks fails with `WinError 4551` (Application Control), commit from
+  WSL. Never `--no-verify`.
 
-```bash
-python -m pytest backend/tests/api/test_security_invariants.py -q
-# or:
-pre-commit run --hook-stage manual security-invariants
-```
+## Deploy
 
-## Deploy ritual
+**A push to `main` on Forgejo IS the production deploy.** `.forgejo/workflows/deploy.yml`
+runs the backend pytest and ruff S rules and the frontend check, test and build
+on the Forgejo runner, then the docker host's `ci-deploy` (`kerotrack` block,
+copy in `deploy/ci-deploy-block.sh`) snapshots the SQLite DB, builds
+`kerotrack-api:main-<sha7>` and `kerotrack-ui:main-<sha7>` from that commit,
+re-pins and recreates only `backend` and `frontend`, health checks, and rolls
+back on failure. Other branches only run the tests (`.forgejo/workflows/ci.yml`);
+a push touching only `docs/` or `*.md` deploys nothing.
 
-Production deploys from Forgejo CI: a push to `main` on Forgejo runs
-`.forgejo/workflows/deploy.yml` (backend pytest and ruff S rules, frontend
-check, test and build), then the docker host's `ci-deploy kerotrack <sha>`
-builds `kerotrack-api:main-<sha7>` and `kerotrack-ui:main-<sha7>` there,
-snapshots the SQLite DB into `ci-backups/` in the data volume, re-pins and
-recreates `backend` and `frontend`, health checks, and rolls back on failure.
-Pushes that only touch `docs/` or `*.md` deploy nothing.
+* `deploy/compose.yaml` is the source of truth for the host stack (project
+  `kerotrack-v2`, network and volumes external, so compose never creates an
+  empty volume). ci-deploy re-pins tags but never copies it: change it by hand
+  on the host too. Host paths are in `CLAUDE.local.md`.
+* Production no longer pulls GHCR. The root `compose.yaml` and the GitHub
+  workflows (release-please, `build-images`) stay for public users. Never
+  `docker compose up` the root compose against the deploy host: it would put
+  the GHCR images back over the CI build and take the containers off the host
+  stack.
+* Verify after a deploy: `/api/health` gives `status: ok`, `db: ok`,
+  `mqtt_connected: true`, `scheduler_running: true` and a recent
+  `last_reading_at`; UI returns 200. The SPA caches hard: Ctrl+Shift+R after UI
+  deploys.
 
-* The host stack is `deploy/compose.yaml` (project `kerotrack-v2`, external
-  network and volumes, so nothing is ever created). ci-deploy never copies
-  it: change it by hand on the host too.
-* The `kerotrack)` block for ci-deploy's `case` lives in
-  `deploy/ci-deploy-block.sh` (master copy in simon/ci-deploy).
-* The repo root `compose.yaml` and the GitHub workflows (release-please,
-  ghcr images) stay for public users; production no longer pulls ghcr.
-* Never `docker compose up` the root compose against the deploy host: it
-  would put the ghcr images back over the CI build.
+* **Settings only changes** need no deploy: `MSYS_NO_PATHCONV=1 docker --context docker-host exec kerotrack-api python -m kerotrack.cli set-setting <key> "<value>"`.
+  `SettingsService.on_change` reschedules or reconnects live. Other CLI verbs:
+  `run-job <job> [--test]`, `dump-settings`, refill log commands.
+* Git Bash mangles `/`-prefixed paths in `docker exec`; always prefix
+  `MSYS_NO_PATHCONV=1`.
+* Never raw copy the live DB while WAL is active: snapshot it inside the
+  container with Python's `sqlite3.backup()` (no sqlite3 binary), then `docker cp`.
+* **Releases:** release-please tags with `GITHUB_TOKEN`, which does NOT trigger
+  `build-images` on the tag. After merging a release PR run
+  `gh workflow run build-images.yml --ref vX.Y.Z` to get versioned images.
+* Not Dockge managed: since 2026-11-07 the host stack exists for CI, but
+  `deploy/compose.yaml` in this repo stays the source of truth (this replaces
+  the 2026-07-26 "no host copy" decision). Never edit it in Dockge.
+* Phase level work: update the status table in
+  `docs/plans/2026-04-25-v2-implementation.md`. Current specs and plans are
+  in `docs/superpowers/`.
 
-Verify with `curl /api/health` and the CI log. The host address lives in the
-developer's local config and the Forgejo variables, not in the repo.
+## Development ritual (fleet standard, all *Track apps)
 
-## Tests
+Every non trivial change follows it; do not skip steps because a change seems small.
 
-```bash
-cd backend && python -m pytest          # 286+ tests, ~50s
-python -m pytest tests/api/test_security_invariants.py   # ~7s, security only
-```
-
-## Development ritual (fleet standard — all *Track apps)
-
-Every non-trivial change follows the same ritual. Do not skip steps because a change "seems small" — the ritual is what keeps the fleet consistent.
-
-1. **Spec first.** Write or agree a short spec (what's changing, why, and what's out of scope) before touching code. If requirements are ambiguous, ask before building.
-2. **Plan.** Break the spec into an implementation plan. Use TDD — failing test, then implementation, then green. Where work items are independent, fan out **parallel waves of sub-agents** rather than working serially; keep one commit per logical change.
-3. **Build.** Implement with the full backend and frontend test suites green before every commit. Pre-commit hooks (gitleaks / bandit / ruff) must pass.
-4. **Verify in the browser.** For anything UI-visible, drive the app with Chrome browser automation against a **local instance seeded with synthetic data** — never against prod data. Screenshot the affected flows; check the console for errors.
-5. **Back up before schema/data changes.** If the deploy includes a schema or data migration, back up the database on the docker host FIRST, with the API container stopped so the copy is consistent:
-   `docker stop <api-container> && cp -a /dockerdata/<app>/data /dockerdata/backups/<app>-$(date +%Y%m%d-%H%M%S)`
-   Rollback = restore the copy + start the previous image.
-6. **Deploy** to the `docker-host` context on the LAN (never the `default` context) using this repo's documented deploy method, then verify: containers healthy, endpoint smoke checks pass, logs clean.
-7. **Ship it properly.** Conventional commit messages, push to `origin/main`, and where the repo has GitHub Actions (public images / release-please), confirm the runs go green.
-
-## Deployment: deliberately NOT Dockge-managed
-
-Update 2026-11-07: the host compose now lives at
-`/dockerdata/compose-stacks/kerotrack/` for CI (see Deploy ritual), with
-`deploy/compose.yaml` in this repo as its source of truth. The reasoning
-below still holds: it is never edited in Dockge, and the repo copy wins.
-
-Decided 2026-07-26, when the homelab Docker hosts standardised their Dockge
-stacks on one directory. The Track apps were **deliberately excluded** from
-that migration. Do not move this app's compose onto the host to make Dockge
-see it.
-
-**Why.** This app deploys from this repo over the developer's local Docker
-context, so the repo compose is the single source of truth: versioned and
-reproducible, which a hand-edited Dockge stack is not. Migrating would mean
-two compose definitions that silently drift, with Dockge quietly becoming
-authoritative.
-
-This app already publishes images to `ghcr.io`, so it *could* be moved, but
-it is kept alongside the other Track apps for consistency, and the source of
-truth argument above applies regardless.
-
-**Visibility is not a reason to move it.** The homelab dashboard's container
-widget reads the host's read-only Docker socket proxy, so this app's
-containers already appear there with live health state wherever the compose
-lives. Dockge would only add start/stop buttons for something deployed by
-command anyway.
-
-**Worth doing (not yet done):** pin an explicit top-level `name:` in this
-repo's compose matching the current project name. That stops the project
-name depending on the directory path, which is what protects named volumes
-from being orphaned if the checkout ever moves.
+1. **Spec first.** Agree a short spec (what, why, out of scope). Ask if ambiguous.
+2. **Plan** with TDD. Fan independent items out as **parallel waves of sub-agents**, each agent's model matched to its difficulty; one commit per logical change.
+3. **Build** with full backend and frontend suites green before every commit; pre-commit must pass.
+4. **Verify in the browser** against a **local instance seeded with synthetic data**, never prod. Screenshot affected flows, check the console.
+5. **Back up before schema/data changes**, API stopped so the copy is consistent:
+   `docker stop kerotrack-api && cp -a <host data dir> <host backups dir>/kerotrack-$(date +%Y%m%d-%H%M%S)` (paths in `CLAUDE.local.md`).
+   Rollback = restore the copy + start the rollback image.
+6. **Deploy** by pushing to `main` on Forgejo (above), then verify health, smoke checks and logs.
+7. **Ship.** Conventional commits (they drive release-please), push `origin/main`, confirm Actions go green.

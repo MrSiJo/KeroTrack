@@ -38,6 +38,7 @@ price_cache.json
 
 # Tooling
 .claude/
+CLAUDE.local.md
 .worktrees/
 .superpowers/
 
@@ -52,3 +53,6 @@ snapshots/
 
 # OS
 Thumbs.db
+
+# Intro video tooling and renders (local only)
+media/intro/
